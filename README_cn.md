@@ -1,11 +1,16 @@
 ### 介绍
 
-Gal3D 是一个用于构建和分析星系三维形态模型的 Python 库，主要面向数值模拟中的粒子数据分析，可用于研究星系的三维形态结构。
+Gal3D 是一个用于构建和分析星系三维形态模型的 Python 库，面向数值模拟中的粒子数据，可用于研究星系的三维形态结构。
 
+
+[English README](README.md)
 
 ### 文档
 
 完整文档见： [readthedocs](https://gal3d.readthedocs.io)
+
+> [!NOTE]
+> 文档源码仓库：[gal3d-docs](https://github.com/GalaxySimAnalytics/gal3d-docs)
 
 
 ### 安装
@@ -18,7 +23,10 @@ cd gal3d
 pip install -e .
 ```
 
-Gal3D 依赖以下库：
+gal3d 依赖：
+
+<details open>
+<summary>依赖库</summary>
 
 - **numpy**（数值计算）
 - **scipy**（科学计算）
@@ -27,13 +35,17 @@ Gal3D 依赖以下库：
 - **tqdm**（进度条显示）
 - **h5py**（HDF5 文件支持）
 
-可选（其他数值求解器）：
+</details>
+
+<details>
+<summary>可选优化器</summary>
 
 - **lmfit** (推荐)
 - **nlopt**
 - **optimagic**
+</details>
 
-### 使用
+### 快速开始
 
 ```python
 from gal3d.analyzer import Gal3DAnalyzer
@@ -42,8 +54,43 @@ analyzer = Gal3DAnalyzer.analyze(pos,mass)
 
 model = analyzer.fit()
 ```
+更详细的说明与示例请见 [gal3d-docs](https://gal3d.readthedocs.io)。
 
-### 开发环境设置
+
+### 方法概览
+
+![Method overview](./figure/gal3d_methodology.png)
+
+Gal3D 的主方法是对等密度面进行 **superellipsoid** 拟合：
+
+$$
+f(x,y,z) = \Bigl[\Bigl(\frac{x}{a}\Bigr)^2\Bigr]^{S_a}
++\Bigl[\Bigl(\frac{y}{b}\Bigr)^2\Bigr]^{S_b}
++\Bigl[\Bigl(\frac{z}{c}\Bigr)^2\Bigr]^{S_c}.
+$$
+
+其中
+
+$$
+0.2 \leq S_a, S_b, S_c \leq 2 \quad \text{and} \quad a \ge b \ge c > 0
+$$
+
+等密度面的形状主要由以下参数描述:
+
+- **椭率:**
+  - $\epsilon_{ac} = 1 - \frac{c}{a}$
+  - $\epsilon_{ab} = 1 - \frac{b}{a}$
+  - $\epsilon_{bc} = 1 - \frac{c}{b}$
+- **形状指数:**
+  - $S_a, S_b, S_c$
+
+与普通 ellipsoid 模型相比：
+
+![Ellipsoid vs Superellipsoid](./figure/Ellipsoid_vs_SuperEllipsoid_model.png)
+
+
+
+### 开发环境
 
 推荐使用 [uv](https://docs.astral.sh/uv/) (`curl -LsSf https://astral.sh/uv/install.sh | sh`) 配置开发环境。
 

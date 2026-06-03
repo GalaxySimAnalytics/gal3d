@@ -199,9 +199,18 @@ std::vector<double> PchipInterpolator::solve(double y, bool discontinuity, bool 
                 if (s >= 0 && s <= h)
                     local_roots.push_back(x_[k] + s);
             } else {
-                // Three real roots
+                // Three real roots (discriminant <= 0)
+                // p must be <= 0 here; clamp tiny positive values from FP rounding.
+                if (p > 0.0) p = 0.0;
                 double r = std::sqrt(-p / 3.0);
-                double phi = std::acos(-q / (2.0 * r * r * r));
+                // Clamp the acos argument to [-1, 1] to guard against
+                // floating-point rounding pushing it slightly outside the domain
+                // (e.g. 1.0000000000000002).  Without this, std::acos returns NaN
+                // and the root is silently lost, causing PoorUniformityError downstream.
+                double acos_arg = -q / (2.0 * r * r * r);
+                if (acos_arg > 1.0) acos_arg = 1.0;
+                else if (acos_arg < -1.0) acos_arg = -1.0;
+                double phi = std::acos(acos_arg);
                 for (int j = 0; j < 3; ++j) {
                     double t = 2.0 * r * std::cos((phi + 2.0 * M_PI * j) / 3.0);
                     double s = t + offset;

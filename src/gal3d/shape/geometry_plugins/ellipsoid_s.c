@@ -168,30 +168,23 @@ double solve_ray_shaped_ellipsoid(
         // Use the selected iterative method (Newton/Halley/Householder) to compute the next estimate d1
         d1 = iter_func(d0, Sa2, ExddSa, Sb2, EyddSb, Sc2, EzddSc, f);
 
-        // Update function values at new estimate
-        log_d = log(d1);
-        ExddSa = exp(Sa_log_ex_base + Sa2*log_d);
-        EyddSb = exp(Sb_log_ey_base + Sb2*log_d);
-        EzddSc = exp(Sc_log_ez_base + Sc2*log_d);
-        f1 = ExddSa + EyddSb + EzddSc - 1.0;
-
-        // Adaptive step size: if the new function value is worse, change the step size
-        double step_size = 0.5;
-        int backtrack_count = 0;
+        // Evaluate f at d1 with backtracking line search.
+        // Try full step first (step=1.0); if residual increases, halve the step
+        // increment.  The do-while avoids duplicating the evaluation code.
         double delta_d = d1 - d0;
+        double step = 1.0;
+        int backtrack_count = 0;
 
-        while (fabs(f1) > fabs(f) && backtrack_count < MAX_BACKTRACK) {
-            d1 = d0 + delta_d * step_size; // Reduce step size
-            
-            // Recalculate function value at the new estimate
+        do {
+            d1 = d0 + delta_d * step;
             log_d = log(d1);
             ExddSa = exp(Sa_log_ex_base + Sa2*log_d);
             EyddSb = exp(Sb_log_ey_base + Sb2*log_d);
             EzddSc = exp(Sc_log_ez_base + Sc2*log_d);
             f1 = ExddSa + EyddSb + EzddSc - 1.0;
-            step_size *= 0.5;
+            step *= 0.5;
             backtrack_count++;
-        }
+        } while (fabs(f1) > fabs(f) && backtrack_count <= MAX_BACKTRACK);
 
         // Update current estimate and function value
         d0 = d1;

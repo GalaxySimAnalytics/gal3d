@@ -310,7 +310,7 @@ class Models(ABC):
                 row[col] = self._extra_cell(idx, col, nd)
             for name in param_names:
                 try:
-                    v = self[name][idx]
+                    v = self._param_sets[idx][name]
                     row[name] = self._format_param_cell(v, nd=nd, show_err=show_err)
                 except (KeyError, IndexError):
                     row[name] = "—"

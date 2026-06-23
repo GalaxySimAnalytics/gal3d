@@ -23,13 +23,22 @@ def _find_package_root(file_path: Path, top_pkg: str) -> Path:
     return file_path.parent
 
 def _ruff_fix(pyi_path: Path) -> None:
-    """Run ruff check --fix and ruff format on the given .pyi file to normalize imports."""
-    for cmd in (
-        ["ruff", "check", "--fix", "--select", "I", str(pyi_path)],  # isort only
-        ["ruff", "format", str(pyi_path)],
+    """Run ruff check --fix and ruff format on the given .pyi file to normalize imports.
+
+    Uses ``uv run ruff`` so that ruff is found from the project virtual environment,
+    matching the project convention (e.g. ``uv run ruff check src/gal3d``).
+    """
+    for args in (
+        ["check", "--fix", "--select", "I", str(pyi_path)],  # isort only
+        ["format", str(pyi_path)],
     ):
         try:
-            subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            subprocess.run(
+                ["uv", "run", "ruff", *args],
+                check=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
         except (FileNotFoundError, subprocess.CalledProcessError):
             pass  # ruff not available or failed, skip silently
 

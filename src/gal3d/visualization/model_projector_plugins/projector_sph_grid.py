@@ -4,7 +4,7 @@ import numpy as np
 from tqdm import tqdm
 
 from gal3d.field.spherical_field.spherical_vector import SphVector
-from gal3d.optimization.result import ModelResult
+from gal3d.optimization.result import Models
 from gal3d.util.array_operate import Rotate
 from gal3d.visualization.hist2d import hist_2d
 from gal3d.visualization.model_projector import ModelProjectorBase
@@ -12,7 +12,7 @@ from gal3d.visualization.show import ImageData
 
 
 class ProjectorSphGrid(ModelProjectorBase):
-    def __init__(self, model: ModelResult, N_ray: int = 6000, num_p: int = 200, cache_len: int = 100, **kwargs: Any):
+    def __init__(self, model: Models, N_ray: int = 6000, num_p: int = 200, cache_len: int = 100, **kwargs: Any):
         inner_model = kwargs.get("inner_model", model[0])
         outer_model = kwargs.get("outer_model", model[-1])
 

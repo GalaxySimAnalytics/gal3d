@@ -9,7 +9,7 @@ import logging
 from abc import abstractmethod
 from collections.abc import Callable, Sequence
 from functools import wraps
-from typing import Any
+from typing import Any, TypeVar
 
 import numpy as np
 from numpy.typing import NDArray
@@ -22,6 +22,9 @@ from .show import ImageData
 __all__ = ["ModelProjectorBase", "ModelProjector"]
 
 logger = logging.getLogger("gal3d.visualization.model_projector")
+
+
+Image_F = TypeVar("Image_F", bound=Callable[..., Any])
 
 
 class ModelProjectorBase(PluginBase):
@@ -72,7 +75,7 @@ class ModelProjectorBase(PluginBase):
         self._image_cache = CacheDict(cache_len=cache_len)
 
     @staticmethod
-    def ImageCache(func: Callable) -> Callable:
+    def ImageCache(func: Image_F) -> Image_F:
         """Decorator for caching image results based on input parameters.
 
         Prevents recomputation of images with the same input parameters.

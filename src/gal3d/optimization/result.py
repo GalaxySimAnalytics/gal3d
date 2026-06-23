@@ -9,6 +9,11 @@ from abc import ABC, abstractmethod
 from html import escape as _html_escape
 from typing import TYPE_CHECKING, Any, Union, overload
 
+try:
+    from typing import Self  # type: ignore[attr-defined]
+except ImportError:
+    from typing_extensions import Self
+
 import numpy as np
 
 from gal3d.shape import Structure3D, StructureCore
@@ -35,6 +40,8 @@ class Models(ABC):
     :meth:`__getitem__` (supporting ``int``, ``str``, and ``slice`` keys).
     """
 
+    _param_sets: list["Parameters"]
+
     # ------------------------------------------------------------------
     # Abstract interface — subclasses must implement these
     # ------------------------------------------------------------------
@@ -50,6 +57,51 @@ class Models(ABC):
         """Number of parameter sets in the collection."""
         ...
 
+    # ------------------------------------------------------------------
+    # __getitem__ hooks — override in subclasses for custom behaviour
+    # ------------------------------------------------------------------
+
+    def _resolve_string_key(self, k: str) -> np.ndarray:
+        """Return an array of parameter values for string key *k* across all sets.
+
+        Override in :class:`ModelResult` to add ``_lb`` / ``_ub`` / ``_err``
+        suffix resolution on :class:`~gal3d.optimization.parameter.Parameter`
+        attributes.
+        """
+        try:
+            return np.array([params[k] for params in self._param_sets])
+        except KeyError as e:
+            raise KeyError(f"Key '{k}' not found in parameter sets") from e
+
+    def _get_params_for_structure(self, idx: int) -> dict:
+        """Return a ``**kwargs`` dict for :meth:`StructureCore.clone_with_parameters`
+        from the *idx*-th parameter set.
+
+        Handles both :class:`~gal3d.optimization.parameter.Parameters` (via its
+        :attr:`structure_parameters` property) and plain ``dict`` entries.
+        """
+        params = self._param_sets[idx]
+        if hasattr(params, "structure_parameters"):
+            return params.structure_parameters
+        return dict(params)
+
+    def _apply_slice(self, k: slice | np.ndarray) -> None:
+        """Mutate ``self`` to contain only the sliced subset of parameter sets.
+
+        Called by :meth:`__getitem__` on a fresh shallow copy.  Override in
+        :class:`ModelResult` to additionally slice ``_opt_results``.
+        """
+        if isinstance(k, slice):
+            self._param_sets = self._param_sets[k]
+        elif k.dtype == bool:
+            self._param_sets = [p for p, m in zip(self._param_sets, k, strict=False) if m]
+        else:  # integer array
+            self._param_sets = [self._param_sets[i] for i in k]
+
+    # ------------------------------------------------------------------
+    # Unified __getitem__
+    # ------------------------------------------------------------------
+
     @overload
     def __getitem__(self, k: int) -> Union["StructureCore", "Structure3D"]: ...
 
@@ -57,24 +109,75 @@ class Models(ABC):
     def __getitem__(self, k: str) -> np.ndarray: ...
 
     @overload
-    def __getitem__(self, k: slice) -> "Models": ...
+    def __getitem__(self, k: slice) -> Self: ...
 
-    @abstractmethod
-    def __getitem__(self, k):  # pragma: no cover
-        """
-        Access parameter sets by index, name, or slice.
+    @overload
+    def __getitem__(self, k: np.ndarray) -> Self: ...
+
+    @overload
+    def __getitem__(self, k: list[int]) -> Self: ...
+
+    @overload
+    def __getitem__(self, k: tuple[int, ...]) -> Self: ...
+
+    def __getitem__(self, k):
+        """Access parameter sets by index, name, slice, or array.
 
         Parameters
         ----------
-        k : int, str, or slice
-            - ``int``  → return a :class:`StructureCore` / :class:`Structure3D`
-              initialised with the *k*-th parameter set.
-            - ``str``  → return an ``np.ndarray`` of that parameter's values
-              across all sets.
-            - ``slice`` → return a new :class:`Models` instance containing the
-              sliced subset.
+        k : int, str, slice, list[int], tuple[int, ...], or numpy.ndarray
+            - ``int``  → :class:`StructureCore` / :class:`Structure3D` with the
+              *k*-th parameter set applied.
+            - ``str``  → ``np.ndarray`` of that parameter's values across all sets.
+            - ``slice`` → new instance with the sliced subset.
+            - ``list`` / ``tuple`` / ``ndarray[int]`` → new instance indexed by
+              those positions.
+            - ``ndarray[bool]`` → new instance where mask is ``True``.
         """
-        ...
+        # --- preprocess tuple / list → ndarray --------------------------
+        if isinstance(k, tuple):
+            if all(isinstance(i, (int, np.integer)) for i in k):
+                k = np.asarray(k, dtype=int)
+            else:
+                raise TypeError("Tuple indexing only supports integer selectors, e.g. model[1, 2, 3]")
+        elif isinstance(k, list):
+            k = np.asarray(k)
+
+        # --- dispatch ---------------------------------------------------
+        if isinstance(k, str):
+            return self._resolve_string_key(k)
+
+        elif isinstance(k, int):
+            n = len(self)
+            if k < -n or k >= n:
+                raise IndexError(f"Index {k} out of bounds ({-n}-{n - 1})")
+            if k < 0:
+                k += n
+            return self.structure.clone_with_parameters(**self._get_params_for_structure(k))
+
+        elif isinstance(k, slice):
+            new = copy.copy(self)
+            new._apply_slice(k)
+            return new
+
+        elif isinstance(k, np.ndarray):
+            if k.dtype == bool:
+                if len(k) != len(self):
+                    raise ValueError(
+                        f"Boolean index array length ({len(k)}) doesn't match number of parameter sets ({len(self)})"
+                    )
+            elif np.issubdtype(k.dtype, np.integer):
+                if np.any((k < 0) | (k >= len(self))):
+                    out_of_bounds = k[(k < 0) | (k >= len(self))]
+                    raise IndexError(f"Indices {out_of_bounds} out of bounds (0-{len(self) - 1})")
+            else:
+                raise TypeError(f"Numpy array index must be integers or booleans, got {k.dtype}")
+            new = copy.copy(self)
+            new._apply_slice(k)
+            return new
+
+        else:
+            raise KeyError(f"Key must be a string, integer, slice, or numpy array, got {type(k).__name__}")
 
     @abstractmethod
     def keys(self):
@@ -538,129 +641,36 @@ class ModelResult(Models):
         except KeyError:
             return default
 
-    # Type hint overloads for __getitem__
-    @overload
-    def __getitem__(self, k: int) -> Structure3D | StructureCore: ...
+    # ------------------------------------------------------------------
+    # __getitem__ hooks (override Models)
+    # ------------------------------------------------------------------
 
-    @overload
-    def __getitem__(self, k: str) -> np.ndarray: ...
+    def _resolve_string_key(self, k: str) -> np.ndarray:
+        """Add ``_lb`` / ``_ub`` / ``_err`` suffix resolution on top of base lookup."""
+        try:
+            return np.array([params[k] for params in self._param_sets])
+        except KeyError:
+            pass
 
-    @overload
-    def __getitem__(self, k: slice) -> "ModelResult": ...
+        # Try suffix-based access: name_lb, name_ub, name_err → Parameter attributes
+        try:
+            if k.endswith(("_lb", "_ub", "_err")):
+                name, atr = k.rsplit("_", 1)
+                return np.array([getattr(params[name], atr) for params in self._param_sets])
+        except (KeyError, AttributeError):
+            pass
 
-    @overload
-    def __getitem__(self, k: np.ndarray) -> "ModelResult": ...
+        raise KeyError(f"Key '{k}' not found in parameter sets")
 
-    @overload
-    def __getitem__(self, k: list[int]) -> "ModelResult": ...
-
-    @overload
-    def __getitem__(self, k: tuple[int, ...]) -> "ModelResult": ...
-
-    def __getitem__(
-        self, k: int | str | slice | np.ndarray | list[int] | tuple[int, ...]
-    ) -> Union["StructureCore", "Structure3D", np.ndarray, "ModelResult"]:
-        """
-        Retrieves either specific parameters, a specific parameter set, or a slice of parameter sets.
-
-        Parameters
-        ----------
-        k : str, int, slice, list[int], tuple[int, ...], or numpy.ndarray
-            - If `k` is a string: returns the corresponding parameter value from all parameter sets.
-            - If `k` is an integer: returns the `StructureCore` or `Structure3D` instance initialized with the k-th parameter set.
-            - If `k` is a slice: returns a new `ModelResult` with the specified slice of parameter sets.
-            - If `k` is a list or tuple of integers: returns a new `ModelResult` with parameter sets at those indices.
-            - If `k` is a numpy.ndarray of integers: returns a new `ModelResult` with parameter sets at those indices.
-            - If `k` is a numpy.ndarray of booleans: returns a new `ModelResult` with parameter sets where mask is True.
-
-        Returns
-        -------
-        numpy.ndarray, StructureCore, Structure3D, or ModelResult
-            The requested parameter values, initialized structure model, or sliced ModelResult.
-
-        Raises
-        ------
-        KeyError
-            If `k` is not a valid string key, integer index, slice, or numpy array.
-        IndexError
-            If any index in the numpy array is out of bounds.
-        ValueError
-            If boolean array length doesn't match number of parameter sets.
-        """
-        if isinstance(k, tuple):
-            if all(isinstance(i, (int, np.integer)) for i in k):
-                k = np.asarray(k, dtype=int)
-            else:
-                raise TypeError("Tuple indexing only supports integer selectors, e.g. model[1,2,3]")
-
-        elif isinstance(k, list):
-            k = np.asarray(k)
-
-        if isinstance(k, str):
-            try:
-                return np.array([params[k] for params in self._param_sets])
-            except KeyError:
-                pass
-
-            try:
-                if k.endswith(("_lb", "_ub", "_err")):
-                    name, atr = k.rsplit("_", 1)
-                    return np.array([getattr(params[name], atr) for params in self._param_sets])
-            except KeyError:
-                pass
-
-            raise KeyError(f"Key '{k}' not found in parameter sets")
-
-        elif isinstance(k, int):
-            # Return the Structure3D initialized with parameters at index k
-            n = len(self._param_sets)
-            if k < -n or k >= n:
-                raise IndexError(f"Index {k} out of bounds ({-n}-{n - 1})")
-            if k < 0:
-                k += n
-            return self._structure.clone_with_parameters(**self._param_sets[k].structure_parameters)
-
-        elif isinstance(k, slice):
-            # Create a new ModelResult with sliced parameters and results
-            sliced_result = copy.copy(self)
-            sliced_result._param_sets = self._param_sets[k]
-            sliced_result._opt_results = self._opt_results[k]
-            return sliced_result
-
-        elif isinstance(k, np.ndarray):
-            # Handle numpy array indexing
-            if k.dtype == bool:
-                # Boolean mask array
-                if len(k) != len(self._param_sets):
-                    raise ValueError(
-                        f"Boolean index array length ({len(k)}) doesn't match "
-                        f"number of parameter sets ({len(self._param_sets)})"
-                    )
-
-                # Create a new ModelResult with masked parameters and results
-                masked_result = copy.copy(self)
-                masked_result._param_sets = [p for p, mask in zip(self._param_sets, k, strict=False) if mask]
-                masked_result._opt_results = [r for r, mask in zip(self._opt_results, k, strict=False) if mask]
-                return masked_result
-
-            elif np.issubdtype(k.dtype, np.integer):
-                # Integer index array
-
-                # Check if all indices are in bounds
-                if np.any((k < 0) | (k >= len(self._param_sets))):
-                    out_of_bounds = k[(k < 0) | (k >= len(self._param_sets))]
-                    raise IndexError(f"Indices {out_of_bounds} out of bounds (0-{len(self._param_sets) - 1})")
-
-                # Create a new ModelResult with indexed parameters and results
-                indexed_result = copy.copy(self)
-                indexed_result._param_sets = [self._param_sets[i] for i in k]
-                indexed_result._opt_results = [self._opt_results[i] for i in k]
-                return indexed_result
-
-            else:
-                raise TypeError(f"Numpy array index must be integers or booleans, got {k.dtype}")
-        else:
-            raise KeyError(f"Key must be a string, integer, slice, or numpy array, got {type(k).__name__}")
+    def _apply_slice(self, k: slice | np.ndarray) -> None:
+        """Slice ``_param_sets`` and ``_opt_results``."""
+        super()._apply_slice(k)
+        if isinstance(k, slice):
+            self._opt_results = self._opt_results[k]
+        elif k.dtype == bool:
+            self._opt_results = [r for r, m in zip(self._opt_results, k, strict=False) if m]
+        else:  # integer array
+            self._opt_results = [self._opt_results[i] for i in k]
 
     def _ipython_key_completions_(self) -> list[str]:
         if not self._param_sets:
@@ -921,83 +931,6 @@ class FreeModel(Models):
     def __len__(self) -> int:
         """Number of parameter sets."""
         return len(self._param_sets)
-
-    @overload
-    def __getitem__(self, k: int) -> Structure3D | StructureCore: ...
-
-    @overload
-    def __getitem__(self, k: str) -> np.ndarray: ...
-
-    @overload
-    def __getitem__(self, k: slice) -> "FreeModel": ...
-
-    @overload
-    def __getitem__(self, k: np.ndarray) -> "FreeModel": ...
-
-    @overload
-    def __getitem__(self, k: list[int]) -> "FreeModel": ...
-
-    def __getitem__(
-        self, k: int | str | slice | np.ndarray | list[int]
-    ) -> Union[StructureCore, Structure3D, np.ndarray, "FreeModel"]:
-        """Access parameter sets by index, name, or slice.
-
-        Parameters
-        ----------
-        k : int, str, slice, list[int], or numpy.ndarray
-            - ``int``  → :class:`StructureCore` / :class:`Structure3D` with the
-              *k*-th parameter set applied.
-            - ``str``  → ``np.ndarray`` of that parameter's values across all sets.
-            - ``slice`` → new :class:`FreeModel` with the sliced subset.
-            - ``list`` / ``ndarray[int]`` → new :class:`FreeModel` indexed by those
-              positions.
-            - ``ndarray[bool]`` → new :class:`FreeModel` where mask is ``True``.
-        """
-        if isinstance(k, list):
-            k = np.asarray(k)
-
-        if isinstance(k, str):
-            try:
-                return np.array([params[k] for params in self._param_sets])
-            except KeyError:
-                pass
-
-            raise KeyError(f"Key '{k}' not found in parameter sets")
-
-        elif isinstance(k, int):
-            n = len(self._param_sets)
-            if k < -n or k >= n:
-                raise IndexError(f"Index {k} out of bounds ({-n}-{n - 1})")
-            if k < 0:
-                k += n
-            return self._structure.clone_with_parameters(**self._param_sets[k])
-
-        elif isinstance(k, slice):
-            sliced = copy.copy(self)
-            sliced._param_sets = self._param_sets[k]
-            return sliced
-
-        elif isinstance(k, np.ndarray):
-            if k.dtype == bool:
-                if len(k) != len(self._param_sets):
-                    raise ValueError(
-                        f"Boolean index array length ({len(k)}) doesn't match "
-                        f"number of parameter sets ({len(self._param_sets)})"
-                    )
-                masked = copy.copy(self)
-                masked._param_sets = [p for p, m in zip(self._param_sets, k, strict=False) if m]
-                return masked
-            elif np.issubdtype(k.dtype, np.integer):
-                if np.any((k < 0) | (k >= len(self._param_sets))):
-                    out_of_bounds = k[(k < 0) | (k >= len(self._param_sets))]
-                    raise IndexError(f"Indices {out_of_bounds} out of bounds (0-{len(self._param_sets) - 1})")
-                indexed = copy.copy(self)
-                indexed._param_sets = [self._param_sets[i] for i in k]
-                return indexed
-            else:
-                raise TypeError(f"Numpy array index must be integers or booleans, got {k.dtype}")
-        else:
-            raise KeyError(f"Key must be a string, integer, slice, or numpy array, got {type(k).__name__}")
 
     # ------------------------------------------------------------------
     # dict-like helpers

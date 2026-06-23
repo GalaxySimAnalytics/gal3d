@@ -5,6 +5,7 @@ import numpy as np
 from scipy import integrate
 from tqdm import tqdm
 
+from gal3d.optimization.result import Models
 from gal3d.util.array_operate import Rotate
 from gal3d.visualization.model_projector import ModelProjectorBase
 from gal3d.visualization.show import ImageData
@@ -13,7 +14,9 @@ logger = logging.getLogger("gal3d.visualization.ModelProjector")
 
 
 class ProjectorLineIntegration(ModelProjectorBase):
-    def __init__(self, model, model_cric=None, sigma_clip=2, cache_len=100, **kwargs):
+    def __init__(
+        self, model: Models, model_cric: float | None = None, sigma_clip: float = 2, cache_len: int = 100, **kwargs: Any
+    ):
         super().__init__(cache_len=cache_len)
 
         self.model = model
@@ -23,12 +26,16 @@ class ProjectorLineIntegration(ModelProjectorBase):
             raise KeyError("The model dictionary must contain the key 'parameter'.") from err
 
         sel = kwargs.get("sel", np.ones(len(self.model_sel), dtype=np.bool_))
-        if model_cric:
-            sel = sel & (np.array(self.model.cost) < model_cric)
-        if sigma_clip:
-            me = np.mean(np.array(self.model.cost))
-            std = np.std(np.array(self.model.cost))
-            sel = sel & (np.array(self.model.cost) < me + sigma_clip * std)
+        # cost-based filtering — only when the model has optimization results
+        cost = getattr(self.model, "cost", None)
+        if cost is not None:
+            cost = np.asarray(cost)
+            if model_cric:
+                sel = sel & (cost < model_cric)
+            if sigma_clip:
+                me = np.mean(cost)
+                std = np.std(cost)
+                sel = sel & (cost < me + sigma_clip * std)
         removed_count = np.sum(~sel)
         if removed_count:
             logger.info("Projector removed %d steps with relatively large fit error", removed_count)

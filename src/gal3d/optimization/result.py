@@ -5,6 +5,7 @@ Model result classes for optimization algorithms.
 
 import copy
 import logging
+from abc import ABC, abstractmethod
 from html import escape as _html_escape
 from typing import TYPE_CHECKING, Any, Union, overload
 
@@ -21,7 +22,364 @@ if TYPE_CHECKING:
 logger = logging.getLogger("gal3d.optimization.result")
 
 
-class ModelResult:
+class Models(ABC):
+    """
+    Abstract base class for parameterized model collections.
+
+    This defines the common interface shared by :class:`ModelResult` (optimization-
+    derived) and :class:`FreeModel` (user-defined).  Any object implementing this
+    interface can be passed to :class:`~gal3d.visualization.model_projector.ModelProjector`
+    plugins for 2D projection.
+
+    Subclasses must implement :meth:`structure`, :meth:`__len__`, and
+    :meth:`__getitem__` (supporting ``int``, ``str``, and ``slice`` keys).
+    """
+
+    # ------------------------------------------------------------------
+    # Abstract interface — subclasses must implement these
+    # ------------------------------------------------------------------
+
+    @property
+    @abstractmethod
+    def structure(self) -> Union["StructureCore", "Structure3D"]:
+        """The underlying 3D structure (coordinate + geometry)."""
+        ...
+
+    @abstractmethod
+    def __len__(self) -> int:
+        """Number of parameter sets in the collection."""
+        ...
+
+    @overload
+    def __getitem__(self, k: int) -> Union["StructureCore", "Structure3D"]: ...
+
+    @overload
+    def __getitem__(self, k: str) -> np.ndarray: ...
+
+    @overload
+    def __getitem__(self, k: slice) -> "Models": ...
+
+    @abstractmethod
+    def __getitem__(self, k):  # pragma: no cover
+        """
+        Access parameter sets by index, name, or slice.
+
+        Parameters
+        ----------
+        k : int, str, or slice
+            - ``int``  → return a :class:`StructureCore` / :class:`Structure3D`
+              initialised with the *k*-th parameter set.
+            - ``str``  → return an ``np.ndarray`` of that parameter's values
+              across all sets.
+            - ``slice`` → return a new :class:`Models` instance containing the
+              sliced subset.
+        """
+        ...
+
+    @abstractmethod
+    def keys(self):
+        """Get parameter keys from the first parameter set."""
+        ...
+
+    def __call__(self, pos: np.ndarray | list | tuple, *, item: int = 0, **kwargs: Any) -> np.ndarray:
+        """
+        Evaluate the 3D structure at given positions using the *item*-th parameter set.
+
+        Parameters
+        ----------
+        pos : array-like
+            Positions at which to evaluate the model.
+        item : int, optional
+            Index of the parameter set to use (default: 0).
+        **kwargs : dict
+            Additional keyword arguments forwarded to the structure evaluator.
+
+        Returns
+        -------
+        np.ndarray
+            Model values at the given positions.
+        """
+        return self[item](pos, **kwargs)
+
+    # ------------------------------------------------------------------
+    # Display hooks — override in subclasses for customisation
+    # ------------------------------------------------------------------
+
+    _display_show_all: bool = False
+    """When True, head/tail and repr show all rows without collapsing."""
+
+    @property
+    def _klass_name(self) -> str:
+        """Class name shown in the repr / HTML header line."""
+        return self.__class__.__name__
+
+    def _summary_fields(self) -> dict[str, str]:
+        """Collect summary fields for the repr / HTML header line."""
+        coor = getattr(self.structure, "_coordinate_name", "N/A")
+        shape = getattr(self.structure, "_geometry_name", "N/A")
+        return {"num": str(len(self)), "coordinate": coor, "geometry": shape}
+
+    def _extra_columns(self) -> list[str]:
+        """Extra columns to insert between ``#`` and the parameter columns.
+
+        Override in subclasses (e.g. ``["cost"]`` for :class:`ModelResult`).
+        """
+        return []
+
+    def _extra_cell(self, idx: int, col: str, nd: int) -> str:
+        """Return the formatted content of an extra column cell for row *idx*.
+
+        Parameters
+        ----------
+        idx : int
+            Row index (0-based).
+        col : str
+            Column name (one of the strings returned by :meth:`_extra_columns`).
+        nd : int
+            Number of decimal places for numeric formatting.
+        """
+        return ""
+
+    def _show_param_err(self) -> bool:
+        """Whether to append ``±err`` to parameter cells (``True`` for :class:`ModelResult`)."""
+        return False
+
+    # ------------------------------------------------------------------
+    # Shared formatting helpers
+    # ------------------------------------------------------------------
+
+    @staticmethod
+    def _format_param_cell(val: Union[float, "Parameter"], nd: int = 3, show_err: bool = False) -> str:
+        """Format a parameter value for display: ``value`` or ``value±err``.
+
+        Parameters
+        ----------
+        val : float or Parameter
+            The value to format.
+        nd : int
+            Number of decimal places.
+        show_err : bool
+            If True and *val* is a :class:`Parameter` with a non-zero error,
+            append ``±err``.
+        """
+        from .parameter import Parameter  # lazy import to avoid circular dependency
+
+        v_float = float(val)
+        if np.isnan(v_float):
+            base = "NaN"
+        elif np.isinf(v_float):
+            base = "inf" if v_float > 0 else "-inf"
+        elif abs(v_float) >= 10 ** (nd + 1):
+            base = f"{v_float:.{nd}e}"
+        else:
+            base = f"{v_float:.{nd}f}"
+
+        if show_err and isinstance(val, Parameter):
+            err = getattr(val, "err", 0.0)
+            if err not in (0.0, None) and not np.isnan(err):
+                if np.isinf(err):
+                    err_s = "inf"
+                elif abs(err) >= 10 ** (nd + 1):
+                    err_s = f"{err:.{nd}e}"
+                else:
+                    err_s = f"{err:.{nd}f}"
+                return f"{base}±{err_s}"
+        return base
+
+    def _table_records(self, nd: int = 3) -> list[dict[str, str]]:
+        """Generate records for table display.  Each record is one parameter set.
+
+        Calls :meth:`_extra_columns`, :meth:`_extra_cell`, and
+        :meth:`_show_param_err` so subclasses can inject extra columns and
+        control error display without duplicating the loop.
+        """
+        if len(self) == 0:
+            return []
+
+        param_names = list(self.keys())
+        show_err = self._show_param_err()
+        extra_cols = self._extra_columns()
+        records: list[dict[str, str]] = []
+
+        for idx in range(len(self)):
+            row: dict[str, str] = {"#": str(idx)}
+            for col in extra_cols:
+                row[col] = self._extra_cell(idx, col, nd)
+            for name in param_names:
+                try:
+                    v = self[name][idx]
+                    row[name] = self._format_param_cell(v, nd=nd, show_err=show_err)
+                except (KeyError, IndexError):
+                    row[name] = "—"
+            records.append(row)
+        return records
+
+    # ------------------------------------------------------------------
+    # __repr__
+    # ------------------------------------------------------------------
+
+    def __repr__(self) -> str:
+        info = self._summary_fields()
+        klass = self._klass_name
+        header_parts = [f"{klass} | num={info['num']}"]
+        for key in ("coordinate", "geometry", "error_method"):
+            if key in info:
+                header_parts.append(f"{info[key]}")
+        header = " | ".join(header_parts)
+
+        if len(self) == 0:
+            return header + "\n(empty)\n"
+
+        records = self._table_records()
+        extra_cols = self._extra_columns()
+        cols = ["#"] + extra_cols + list(self.keys())
+
+        total = len(records)
+        edge = 5
+        force_show_all = bool(getattr(self, "_display_show_all", False))
+        truncated = not force_show_all and total > 2 * edge
+        display_rows: list[dict[str, str] | None]
+        if truncated:
+            display_rows = list(records[:edge]) + [None] + list(records[-edge:])
+        else:
+            display_rows = list(records)
+
+        # column widths
+        col_w = {c: len(c) for c in cols}
+        for row in display_rows:
+            if row is not None:
+                for c in cols:
+                    col_w[c] = max(col_w[c], len(row.get(c, "")))
+
+        def _r(s: str, w: int) -> str:
+            return s.rjust(w)
+
+        col_line = "  ".join(_r(c, col_w[c]) for c in cols)
+        sep = "─" * len(col_line)  # ─
+
+        lines = [header, sep, col_line, sep]
+        for row in display_rows:
+            if row is None:
+                lines.append("  ".join("⋮".center(col_w[c]) for c in cols))  # ⋮
+            else:
+                lines.append("  ".join(_r(row.get(c, ""), col_w[c]) for c in cols))
+        lines.append(sep)
+
+        n_params = len(list(self.keys()))
+        note = f"[{total} rows × {n_params} parameters]"  # ×
+        if truncated:
+            note += "  —  head(n) / tail(n) to select rows"  # —
+        lines.append(note)
+        return "\n".join(lines) + "\n"
+
+    # ------------------------------------------------------------------
+    # _repr_html_
+    # ------------------------------------------------------------------
+
+    def _repr_html_(self):
+        """Jupyter/IPython HTML rich display."""
+        from .util import _model_result_style
+
+        if len(self) == 0:
+            return (
+                f"<div class='mr-wrapper'><div class='mr-summary'>{self._klass_name} (empty)</div></div>"
+                + _model_result_style
+            )
+
+        info = self._summary_fields()
+        klass = self._klass_name
+
+        # Build summary line
+        summary_parts = [f"{klass}&nbsp;&#124;&nbsp;num={_html_escape(info['num'])}"]
+        for key in ("coordinate", "geometry", "error_method"):
+            if key in info:
+                summary_parts.append(_html_escape(info[key]))
+        summary_text = "&nbsp;&#124;&nbsp;".join(summary_parts) + "&nbsp;&#124;"
+
+        records = self._table_records()
+        extra_cols = self._extra_columns()
+        param_names = list(self.keys())
+        cols = ["#"] + extra_cols + param_names
+
+        total = len(records)
+        edge = 5
+        force_show_all = bool(getattr(self, "_display_show_all", False))
+        truncated = not force_show_all and total > 2 * edge
+        display_rows: list[dict[str, str] | None]
+        if truncated:
+            display_rows = list(records[:edge]) + [None] + list(records[-edge:])
+        else:
+            display_rows = list(records)
+
+        def _col_class(col: str) -> str:
+            if col == "#":
+                return "mr-col-rowid"
+            safe = "".join(ch if ch.isalnum() else "-" for ch in col).strip("-")
+            return f"mr-col-{safe or 'value'}"
+
+        thead = "<tr>" + "".join(f"<th class='{_col_class(c)}'>{_html_escape(c)}</th>" for c in cols) + "</tr>"
+
+        body_parts: list[str] = []
+        for row in display_rows:
+            if row is None:
+                body_parts.append(f"<tr class='mr-ellipsis'><td colspan='{len(cols)}'>&#8942;</td></tr>")
+            else:
+                tds = "".join(f"<td class='{_col_class(c)}'>{_html_escape(row.get(c, ''))}</td>" for c in cols)
+                body_parts.append(f"<tr>{tds}</tr>")
+        tbody = "\n".join(body_parts)
+
+        note_html = ""
+        if truncated:
+            note_html = (
+                f"<div class='mr-note'>showing first {edge} and last {edge}"
+                f" of {total} rows &mdash; use"
+                " <code>head(n)</code>&nbsp;/&nbsp;<code>tail(n)</code>"
+                " or slicing to select rows.</div>"
+            )
+        elif force_show_all:
+            note_html = f"<div class='mr-note'>showing all {total} rows (via head&nbsp;/&nbsp;tail).</div>"
+
+        return (
+            "<div class='mr-wrapper'>"
+            f"<div class='mr-summary'>{summary_text}</div>"
+            "<div class='mr-body'>"
+            "<table class='mr-table'>"
+            f"<thead>{thead}</thead>"
+            f"<tbody>{tbody}</tbody>"
+            "</table>" + note_html + "</div>"
+            "</div>" + _model_result_style
+        )
+
+    # ------------------------------------------------------------------
+    # head / tail conveniences
+    # ------------------------------------------------------------------
+
+    def head(self, n: int = 5, show_all: bool = True) -> "Models":
+        """Return the first *n* parameter sets as a new instance.
+
+        If *show_all* is True (default), the returned object displays all rows
+        without head/tail collapsing.
+        """
+        n = max(n, 0)
+        out = self[:n]
+        if show_all:
+            out._display_show_all = True
+        return out
+
+    def tail(self, n: int = 5, show_all: bool = True) -> "Models":
+        """Return the last *n* parameter sets as a new instance.
+
+        If *show_all* is True (default), the returned object displays all rows
+        without head/tail collapsing.
+        """
+        n = max(n, 0)
+        out = self[-n:] if n > 0 else self[:0]
+        if show_all:
+            out._display_show_all = True
+        return out
+
+
+class ModelResult(Models):
     """
     A class to store and manage the results of a 3D galaxy morphology fitting process.
 
@@ -65,8 +423,38 @@ class ModelResult:
         # Cache OptimizeResult fields for __getattr__ and __dir__
         self._optimize_result_attrs = set(optimize_result.keys())
 
-        # repr
-        self._display_show_all = False
+    # ------------------------------------------------------------------
+    # Display hooks (override Models defaults)
+    # ------------------------------------------------------------------
+
+    @property
+    def _klass_name(self) -> str:
+        return "ModelResult"
+
+    def _summary_fields(self) -> dict[str, str]:
+        fields = super()._summary_fields()
+        fields["error_method"] = getattr(self._structure, "_error_method_name", "N/A")
+        return fields
+
+    def _extra_columns(self) -> list[str]:
+        return ["cost"]
+
+    def _extra_cell(self, idx: int, col: str, nd: int) -> str:
+        if col == "cost":
+            try:
+                c = self.cost[idx]
+            except IndexError:
+                return "—"
+            if isinstance(c, (int, float, np.number)) and not np.isnan(c):
+                if abs(c) >= 10 ** (nd + 1):
+                    return f"{c:.{nd}e}"
+                else:
+                    return f"{c:.{nd}f}"
+            return "NaN"
+        return ""
+
+    def _show_param_err(self) -> bool:
+        return True
 
     @property
     def cost(self) -> np.ndarray:
@@ -124,26 +512,6 @@ class ModelResult:
         from .resultplot import ResultPlot
 
         return ResultPlot(self)
-
-    def __call__(self, pos: np.ndarray | list | tuple, *, item: int = 0, **kwargs: Any) -> np.ndarray:
-        """
-        Evaluate the 3D structure model at given positions using specified parameter set.
-
-        Parameters
-        ----------
-        pos : array-like
-            Positions at which to evaluate the model.
-        item : int, optional
-            Index of parameter set to use (default: 0).
-        **kwargs : dict
-            Additional keyword arguments for the model.
-
-        Returns
-        -------
-        array-like
-            Model values at the given positions.
-        """
-        return self[item](pos, **kwargs)
 
     def get(self, key: str, index: int | None = None, default: Any = None) -> list[Any] | Any:
         """
@@ -355,71 +723,6 @@ class ModelResult:
         """List all attributes including those from OptimizeResult."""
         return sorted(set(super().__dir__()) | self._optimize_result_attrs)
 
-    def _summary_fields(self) -> dict[str, str]:
-        """collect summary fields for repr / html / latex reuse."""
-        coor = getattr(self._structure, "_coordinate_name", "N/A")
-        shape = getattr(self._structure, "_geometry_name", "N/A")
-        error = getattr(self._structure, "_error_method_name", "N/A")
-        return {"num": str(len(self._param_sets)), "coordinate": coor, "geometry": shape, "error_method": error}
-
-    def __repr__(self) -> str:
-        """
-        Returns a string representation of the ModelResult object.
-
-        Returns
-        -------
-        str
-            A formatted string describing the ModelResult object.
-        """
-        info = self._summary_fields()
-        header = f"ModelResult | num={info['num']} | {info['coordinate']} | {info['geometry']} | {info['error_method']}"
-        if not self._param_sets:
-            return header + "\n(empty)\n"
-
-        records = self._table_records()
-        n_params = len(list(self.keys()))
-        cols = ["#"]
-        if records and "cost" in records[0]:
-            cols.append("cost")
-        cols.extend(list(self.keys()))
-
-        total = len(records)
-        edge = 5
-        force_show_all = bool(getattr(self, "_display_show_all", False))
-        truncated = not force_show_all and total > 2 * edge
-        display_rows: list[dict[str, str] | None]
-        if truncated:
-            display_rows = list(records[:edge]) + [None] + list(records[-edge:])
-        else:
-            display_rows = list(records)
-
-        # column widths
-        col_w = {c: len(c) for c in cols}
-        for row in display_rows:
-            if row is not None:
-                for c in cols:
-                    col_w[c] = max(col_w[c], len(row.get(c, "")))
-
-        def _r(s: str, w: int) -> str:
-            return s.rjust(w)
-
-        col_line = "  ".join(_r(c, col_w[c]) for c in cols)
-        sep = "\u2500" * len(col_line)  # ─
-
-        lines = [header, sep, col_line, sep]
-        for row in display_rows:
-            if row is None:
-                lines.append("  ".join("\u22ee".center(col_w[c]) for c in cols))  # ⋮
-            else:
-                lines.append("  ".join(_r(row.get(c, ""), col_w[c]) for c in cols))
-        lines.append(sep)
-
-        note = f"[{total} rows \u00d7 {n_params} parameters]"  # ×
-        if truncated:
-            note += "  \u2014  head(n) / tail(n) to select rows"  # —
-        lines.append(note)
-        return "\n".join(lines) + "\n"
-
     def __add__(self, other: "ModelResult") -> "ModelResult":
         """
         Combines two ModelResult objects if they share the same structure.
@@ -543,171 +846,6 @@ class ModelResult:
         load = ModelIO.get_plugin(handler)
         return load.load(filename, structure, **kwargs)
 
-    def _format_param_cell(self, val: Union[float, "Parameter"], nd: int = 3, show_err: bool = True) -> str:
-        """
-        format : value or value±err; err=0/NaN.
-        `val` may be Parameter (float) or float.
-        """
-        from .parameter import Parameter  # lazy import to avoid circular dependency
-
-        v_float = float(val)
-        if np.isnan(v_float):
-            base = "NaN"
-        # similar logic as _fmt_num (avoid latex dependency)
-        elif np.isinf(v_float):
-            base = "inf" if v_float > 0 else "-inf"
-        elif abs(v_float) >= 10 ** (nd + 1):
-            base = f"{v_float:.{nd}e}"
-        else:
-            base = f"{v_float:.{nd}f}"
-        if isinstance(val, Parameter):
-            err = getattr(val, "err", 0.0)
-            if show_err and (err not in (0.0, None)) and not np.isnan(err):
-                if np.isinf(err):
-                    err_s = "inf"
-                elif abs(err) >= 10 ** (nd + 1):
-                    err_s = f"{err:.{nd}e}"
-                else:
-                    err_s = f"{err:.{nd}f}"
-                return f"{base}±{err_s}"
-        return base
-
-    def _table_records(self, nd: int = 3, show_err: bool = True, include_cost: bool = True) -> list[dict[str, str]]:
-        """
-        Generate records for table display. Each record represents a parameter set.
-        """
-        if not self._param_sets:
-            return []
-        param_names = list(self.keys())
-        records: list[dict[str, str]] = []
-        costs = self.cost if include_cost and hasattr(self, "cost") else None
-        for idx, params in enumerate(self._param_sets):
-            row: dict[str, str] = {"#": str(idx)}
-            if include_cost and costs is not None and idx < len(costs):
-                c = costs[idx]
-                if isinstance(c, (int, float, np.number)) and not np.isnan(c):
-                    if abs(c) >= 10 ** (nd + 1):
-                        row["cost"] = f"{c:.{nd}e}"
-                    else:
-                        row["cost"] = f"{c:.{nd}f}"
-                else:
-                    row["cost"] = "NaN"
-            for name in param_names:
-                try:
-                    v = params[name]
-                    row[name] = self._format_param_cell(v, nd=nd, show_err=show_err)
-                except KeyError:
-                    row[name] = "—"
-            records.append(row)
-        return records
-
-    def head(self, n: int = 5, show_all: bool = True) -> "ModelResult":
-        """
-        Return a new ModelResult with the first n parameter sets.
-        If show_all is True (default), the returned object will display all n rows
-        in rich output without head/tail collapsing.
-        """
-        n = max(n, 0)
-        out = self[:n]
-        if show_all:
-            out._display_show_all = True
-        return out
-
-    def tail(self, n: int = 5, show_all: bool = True) -> "ModelResult":
-        """
-        Return a new ModelResult with the last n parameter sets.
-        If show_all is True (default), the returned object will display all n rows
-        in rich output without head/tail collapsing.
-        """
-        n = max(n, 0)
-        out = self[-n:] if n > 0 else self[:0]
-        if show_all:
-            out._display_show_all = True
-        return out
-
-    def _repr_html_(self):
-        """
-        Jupyter/IPython HTML rich display:
-        Summary (sticky) + table (rows = parameter sets, columns = parameters).
-        - When many rows: show first 5, ellipsis, last 5 (pandas-like).
-        - If the object was produced by head()/tail() with show_all=True,
-          show all selected rows without collapsing.
-        """
-        from .util import _model_result_style
-
-        if not self._param_sets:
-            return (
-                "<div class='mr-wrapper'><div class='mr-summary'>ModelResult (empty)</div></div>" + _model_result_style
-            )
-
-        info = self._summary_fields()
-        summary_text = (
-            f"ModelResult&nbsp;&#124;&nbsp;num={_html_escape(info['num'])}"
-            f"&nbsp;&#124;&nbsp;{_html_escape(info['coordinate'])}"
-            f"&nbsp;&#124;&nbsp;{_html_escape(info['geometry'])}"
-            f"&nbsp;&#124;&nbsp;{_html_escape(info['error_method'])}&nbsp;&#124;"
-        )
-
-        param_names = list(self.keys())
-        records = self._table_records()
-
-        cols = ["#"]
-        if records and "cost" in records[0]:
-            cols.append("cost")
-        cols.extend(param_names)
-
-        total = len(records)
-        edge = 5
-        force_show_all = bool(getattr(self, "_display_show_all", False))
-        truncated = not force_show_all and total > 2 * edge
-        display_rows: list[dict[str, str] | None]
-        if truncated:
-            display_rows = list(records[:edge]) + [None] + list(records[-edge:])
-        else:
-            display_rows = list(records)
-
-        def _col_class(col: str) -> str:
-            if col == "#":
-                return "mr-col-rowid"
-            safe = "".join(ch if ch.isalnum() else "-" for ch in col).strip("-")
-            return f"mr-col-{safe or 'value'}"
-
-        thead = "<tr>" + "".join(f"<th class='{_col_class(c)}'>{_html_escape(c)}</th>" for c in cols) + "</tr>"
-
-        body_parts: list[str] = []
-        for row in display_rows:
-            if row is None:
-                body_parts.append(f"<tr class='mr-ellipsis'><td colspan='{len(cols)}'>&#8942;</td></tr>")
-            else:
-                tds = "".join(f"<td class='{_col_class(c)}'>{_html_escape(row.get(c, ''))}</td>" for c in cols)
-                body_parts.append(f"<tr>{tds}</tr>")
-        tbody = "\n".join(body_parts)
-
-        note_html = ""
-        if truncated:
-            note_html = (
-                f"<div class='mr-note'>showing first {edge} and last {edge}"
-                f" of {total} rows &mdash; use"
-                " <code>head(n)</code>&nbsp;/&nbsp;<code>tail(n)</code>"
-                " or slicing to select rows.</div>"
-            )
-        elif force_show_all:
-            note_html = f"<div class='mr-note'>showing all {total} rows (via head&nbsp;/&nbsp;tail).</div>"
-
-        return (
-            "<div class='mr-wrapper'>"
-            f"<div class='mr-summary'>{summary_text}</div>"
-            "<div class='mr-body'>"
-            "<table class='mr-table'>"
-            f"<thead>{thead}</thead>"
-            f"<tbody>{tbody}</tbody>"
-            "</table>" + note_html + "</div>"
-            "</div>" + _model_result_style
-        )
-
-
-load_model = ModelResult.load_from_file
-
 
 class EmptyModelResult(ModelResult):
     def __init__(self):
@@ -726,3 +864,205 @@ class EmptyModelResult(ModelResult):
 
     def __bool__(self):
         return False
+
+
+class FreeModel(Models):
+    """
+    A model collection with user-defined shape profile and parameter grid.
+
+    Unlike :class:`ModelResult`, ``FreeModel`` does not require an optimization
+    step.  Users create a :class:`~gal3d.shape.Structure3D` or
+    :class:`~gal3d.shape.StructureCore` and a list of parameter sets, then use
+    :class:`~gal3d.visualization.model_projector.ModelProjector` plugins to
+    generate 2D projections — identical to the ``ModelResult`` workflow.
+
+    Parameters
+    ----------
+    structure : Structure3D or StructureCore
+        The 3D structure defining the shape geometry and coordinate system.
+    parameters_list : list of Parameters or list of dict
+        One parameter set per entry in the collection.  Each entry may be a
+        :class:`~gal3d.optimization.parameter.Parameters` instance or a plain
+        ``dict`` mapping parameter names to values.
+
+    Examples
+    --------
+    >>> from gal3d.shape import StructureCore
+    >>> from gal3d.optimization.result import FreeModel
+    >>> structure = StructureCore("RotateOnly", "Ellipsoid_S")
+    >>> params = [structure.parameters.new(a=1.0, eps_ab=0.5), structure.parameters.new(a=2.0, eps_ab=0.5, sa=2, sb=2)]
+    >>> params[0].add_info(parameter=2.0)
+    >>> params[1].add_info(parameter=1.0)
+    >>> fm = FreeModel(structure, params)
+    >>> len(fm)
+    2
+    >>> fm["a"]
+    array([1., 2.])
+    >>> isinstance(fm[0], StructureCore)
+    True
+    """
+
+    def __init__(self, structure: Structure3D | StructureCore, parameters_list: list["Parameters"]):
+        if len(parameters_list) == 0:
+            raise ValueError("parameters_list must contain at least one parameter set")
+        self._structure = structure
+        self._param_sets = list(parameters_list)
+        self._display_show_all = False
+
+    # ------------------------------------------------------------------
+    # Models interface
+    # ------------------------------------------------------------------
+
+    @property
+    def structure(self) -> Structure3D | StructureCore:
+        """The underlying 3D structure."""
+        return self._structure
+
+    def __len__(self) -> int:
+        """Number of parameter sets."""
+        return len(self._param_sets)
+
+    @overload
+    def __getitem__(self, k: int) -> Structure3D | StructureCore: ...
+
+    @overload
+    def __getitem__(self, k: str) -> np.ndarray: ...
+
+    @overload
+    def __getitem__(self, k: slice) -> "FreeModel": ...
+
+    @overload
+    def __getitem__(self, k: np.ndarray) -> "FreeModel": ...
+
+    @overload
+    def __getitem__(self, k: list[int]) -> "FreeModel": ...
+
+    def __getitem__(
+        self, k: int | str | slice | np.ndarray | list[int]
+    ) -> Union[StructureCore, Structure3D, np.ndarray, "FreeModel"]:
+        """Access parameter sets by index, name, or slice.
+
+        Parameters
+        ----------
+        k : int, str, slice, list[int], or numpy.ndarray
+            - ``int``  → :class:`StructureCore` / :class:`Structure3D` with the
+              *k*-th parameter set applied.
+            - ``str``  → ``np.ndarray`` of that parameter's values across all sets.
+            - ``slice`` → new :class:`FreeModel` with the sliced subset.
+            - ``list`` / ``ndarray[int]`` → new :class:`FreeModel` indexed by those
+              positions.
+            - ``ndarray[bool]`` → new :class:`FreeModel` where mask is ``True``.
+        """
+        if isinstance(k, list):
+            k = np.asarray(k)
+
+        if isinstance(k, str):
+            try:
+                return np.array([params[k] for params in self._param_sets])
+            except KeyError:
+                pass
+
+            raise KeyError(f"Key '{k}' not found in parameter sets")
+
+        elif isinstance(k, int):
+            n = len(self._param_sets)
+            if k < -n or k >= n:
+                raise IndexError(f"Index {k} out of bounds ({-n}-{n - 1})")
+            if k < 0:
+                k += n
+            return self._structure.clone_with_parameters(**self._param_sets[k])
+
+        elif isinstance(k, slice):
+            sliced = copy.copy(self)
+            sliced._param_sets = self._param_sets[k]
+            return sliced
+
+        elif isinstance(k, np.ndarray):
+            if k.dtype == bool:
+                if len(k) != len(self._param_sets):
+                    raise ValueError(
+                        f"Boolean index array length ({len(k)}) doesn't match "
+                        f"number of parameter sets ({len(self._param_sets)})"
+                    )
+                masked = copy.copy(self)
+                masked._param_sets = [p for p, m in zip(self._param_sets, k, strict=False) if m]
+                return masked
+            elif np.issubdtype(k.dtype, np.integer):
+                if np.any((k < 0) | (k >= len(self._param_sets))):
+                    out_of_bounds = k[(k < 0) | (k >= len(self._param_sets))]
+                    raise IndexError(f"Indices {out_of_bounds} out of bounds (0-{len(self._param_sets) - 1})")
+                indexed = copy.copy(self)
+                indexed._param_sets = [self._param_sets[i] for i in k]
+                return indexed
+            else:
+                raise TypeError(f"Numpy array index must be integers or booleans, got {k.dtype}")
+        else:
+            raise KeyError(f"Key must be a string, integer, slice, or numpy array, got {type(k).__name__}")
+
+    # ------------------------------------------------------------------
+    # dict-like helpers
+    # ------------------------------------------------------------------
+
+    def keys(self):
+        """Get parameter keys from the first parameter set."""
+        if not self._param_sets:
+            return {}.keys()
+        first = self._param_sets[0]
+        if hasattr(first, "keys"):
+            return first.keys()
+        return first.keys() if isinstance(first, dict) else {}.keys()
+
+    def get(self, key: str, index: int | None = None, default: Any = None) -> list[Any] | Any:
+        """Mimic dict.get: return values for *key* from all parameter sets.
+
+        Parameters
+        ----------
+        key : str
+            The key to look up.
+        index : int, optional
+            If given, return only the value from that parameter set.
+        default : Any
+            Value returned when *key* is not found.
+        """
+        try:
+            if index is not None:
+                return self._param_sets[index][key]
+            return [params[key] for params in self._param_sets]
+        except (KeyError, IndexError):
+            return default
+
+    def _ipython_key_completions_(self) -> list[str]:
+        if not self._param_sets:
+            return []
+        try:
+            return list(self.keys())
+        except Exception:
+            return []
+
+    # ------------------------------------------------------------------
+    # combination
+    # ------------------------------------------------------------------
+
+    def __add__(self, other: "FreeModel") -> "FreeModel":
+        """Combine two FreeModel instances that share the same structure.
+
+        Raises
+        ------
+        TypeError
+            If *other* is not a :class:`FreeModel`.
+        ValueError
+            If the structures differ.
+        """
+        if not isinstance(other, FreeModel):
+            raise TypeError(f"Can only add FreeModel to FreeModel, got {type(other).__name__}")
+        if not self._structure.is_equal(other._structure):
+            raise ValueError("Structures differ; cannot combine FreeModel instances")
+        combined = copy.copy(self)
+        combined._param_sets = self._param_sets + other._param_sets
+        return combined
+
+    def __copy__(self):
+        """Shallow copy."""
+        new_obj = FreeModel(self._structure, [self._param_sets[0]])
+        new_obj._param_sets = self._param_sets.copy()
+        return new_obj

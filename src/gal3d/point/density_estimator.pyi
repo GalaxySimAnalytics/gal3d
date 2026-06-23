@@ -27,13 +27,6 @@ class DensityEstimatorBase(PluginBase, Auto3DShape, metaclass=abc.ABCMeta):
         Input particle positions.
     mass : array_like, shape (n,)
         Mass associated with each particle.
-
-    Attributes
-    ----------
-    parameter : ndarray, shape (n,)
-        Cached estimated parameter at the original positions.
-    gradient : tuple
-        Cached estimated gradient of the parameter.
     """
 
     pos: Incomplete
@@ -44,31 +37,16 @@ class DensityEstimatorBase(PluginBase, Auto3DShape, metaclass=abc.ABCMeta):
     def parameter(self) -> np.ndarray:
         """
         Estimate the parameter at the original particle positions.
-
-        Returns
-        -------
-        numpy.ndarray
-            Estimated parameter values.
         """
     @cached_property
     def gradient(self) -> np.ndarray:
         """
         Estimate the gradient of the parameter at the original particle positions.
-
-        Returns
-        -------
-        tuple
-            Gradient estimation result.
         """
     @cached_property
     def hsm(self) -> np.ndarray:
         """
         Estimate the half-smooth length at the original particle positions.
-
-        Returns
-        -------
-        numpy.ndarray
-            Estimated half-smooth length values.
         """
     @abstractmethod
     def get_hsm(self, target_pos: ArrayLike, **kwargs: Any) -> np.ndarray:

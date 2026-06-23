@@ -1,6 +1,6 @@
 import abc
 from collections.abc import Callable
-from typing import Any, Literal, overload
+from typing import Any, Literal, TypeVar, overload
 
 import numpy as np
 from numpy.typing import NDArray
@@ -13,17 +13,38 @@ from .show import ImageData
 
 __all__ = ["ModelProjectorBase", "ModelProjector"]
 
+Image_F = TypeVar("Image_F", bound=Callable[..., Any])
+
 class ModelProjectorBase(PluginBase, metaclass=abc.ABCMeta):
     """
-    Abstract base class for model projectors that generate 2D projections from 3D models.
+    Abstract base class for model projectors that generate 2D projections.
 
-    Features
-    --------
+    Notes
+    -----
     - Automatic plugin registration of subclasses
-    - Image caching to avoid recomputation (based on ranges, nbins, z-range, rotation)
-    - Standard convenience rotations for XZ and YZ projections
+    - Image caching to avoid recomputation
+    - Convenience rotations for XZ and YZ projections
 
-    Subclasses must implement: `_image(...) -> ImageData`.
+    Subclasses must implement ``_image(...) -> ImageData``.
+
+    Examples
+    --------
+    >>> from gal3d.visualization.model_projector import ModelProjectorBase
+    >>> from gal3d.visualization.show import ImageData
+    >>> import numpy as np
+    >>>
+    >>> class SimpleDensityProjector(ModelProjectorBase):
+    ...     def _image(self, x_range, y_range, nbins=100, z_range=(-20, 20), rotation=None, **kwargs):
+    ...         xs = np.linspace(*x_range, nbins)
+    ...         ys = np.linspace(*y_range, nbins)
+    ...         X, Y = np.meshgrid(xs, ys, indexing="xy")
+    ...         img = np.exp(-(X**2 + Y**2))
+    ...         return ImageData(value=img, xs=xs, ys=ys, xrange=x_range, yrange=y_range)
+    >>>
+    >>> proj = SimpleDensityProjector()
+    >>> img = proj.image(x_range=(-5, 5), y_range=(-5, 5), nbins=200)
+    >>> img.value.shape
+    (200, 200)
     """
     def __init_subclass__(cls, **kwargs: Any) -> None:
         """Register subclass as a ModelProjector plugin."""
@@ -35,7 +56,7 @@ class ModelProjectorBase(PluginBase, metaclass=abc.ABCMeta):
             Maximum number of inputs to store in the image cache.
         """
     @staticmethod
-    def ImageCache(func: Callable) -> Callable:
+    def ImageCache(func: Image_F) -> Image_F:
         """Decorator for caching image results based on input parameters.
 
         Prevents recomputation of images with the same input parameters.

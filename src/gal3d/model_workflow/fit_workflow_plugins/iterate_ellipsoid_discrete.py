@@ -265,7 +265,7 @@ class IterateEllipsoidParticles(FitWorkflowBase, EllipsoidResultBuilder):
         obj: FitInput,
         r: float,
         *,
-        max_iterations: int = 20,
+        max_iterations: int = 30,
         tol: float = 1e-3,
         is_enclosed: bool = False,
         weight_method: Literal["r2", "rell2"] | None = None,
@@ -283,9 +283,10 @@ class IterateEllipsoidParticles(FitWorkflowBase, EllipsoidResultBuilder):
         obj : FitInput
             Input object containing particle data.
         r : float
-            Target equivalent radius :math:`(abc)^{1/3}`.
+            Target equivalent radius :math:`(abc)^{1/3}` if ``volume_conserve`` is ``True``;
+            otherwise, the major axis ``a``.
         max_iterations : int, optional
-            Maximum iterations per radius (default 20).
+            Maximum iterations per radius (default 30).
         tol : float, optional
             Convergence tolerance on axis-ratio changes (default 1e-3).
         is_enclosed : bool, optional

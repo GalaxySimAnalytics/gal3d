@@ -48,3 +48,7 @@ src/gal3d.egg-info
 
 # ruff
 .ruff_cache
+
+# Development notes
+.notes/
+ISSUE_*.md

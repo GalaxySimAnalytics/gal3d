@@ -9,7 +9,7 @@ authors:
     affiliation: "Department of Astronomy, Xiamen University"
 identifiers:
   - type: doi
-    value: 10.5281/zenodo.xxxxxxx
+    value: 10.5281/zenodo.21471285
 repository-code: "https://github.com/GalaxySimAnalytics/gal3d"
 url: "https://github.com/GalaxySimAnalytics/gal3d"
 abstract: "Gal3D is a Python library for constructing and analyzing three-dimensional galaxy morphology models from simulated particle data. It fits iso-density surfaces with a superellipsoid model to capture boxy and disky isophotes beyond the ellipsoid approximation, and characterizes radial shape profiles of axis ratios and shape indices."

@@ -1,11 +1,54 @@
-### 介绍
+# Gal3D
 
-Gal3D 是一个用于构建和分析星系三维形态模型的 Python 库，面向数值模拟中的粒子数据，可用于研究星系的三维形态结构。
-
+一个用于构建和分析星系三维形态模型的 Python 库，面向数值模拟中的粒子数据，可用于研究星系的三维形态结构。
 
 [English README](README.md)
 
-### 文档
+![Python >= 3.10](https://img.shields.io/badge/python-%3E%3D3.10-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Docs](https://readthedocs.org/projects/gal3d/badge/?version=latest)](https://gal3d.readthedocs.io)
+[![Paper](https://img.shields.io/badge/paper-ApJ%201008%2C%20223-blue)](https://doi.org/10.3847/1538-4357/ae994c)
+
+## 目录
+
+- [介绍](#介绍)
+- [引用](#引用)
+- [文档](#文档)
+- [安装](#安装)
+- [快速开始](#快速开始)
+- [方法概览](#方法概览)
+- [开发环境](#开发环境)
+- [许可证](#许可证)
+
+## 介绍
+
+Gal3D 是一个用于构建和分析星系三维形态模型的 Python 库，面向数值模拟中的粒子数据，可用于研究星系的三维形态结构。
+
+## 引用
+
+如果您在研究中使用 Gal3D，请引用以下论文：
+
+> Lu, S., & Du, M. 2026, ApJ, 1008, 223. doi:[10.3847/1538-4357/ae994c](https://doi.org/10.3847/1538-4357/ae994c)
+
+BibTeX:
+
+```bibtex
+@article{Lu_2026,
+    doi = {10.3847/1538-4357/ae994c},
+    url = {https://doi.org/10.3847/1538-4357/ae994c},
+    year = {2026},
+    month = {sep},
+    publisher = {The American Astronomical Society},
+    volume = {1008},
+    number = {2},
+    pages = {223},
+    author = {Lu, Shuai and Du, Min},
+    title = {Gal3D: Superellipsoid Modeling of Radial Three-dimensional Galaxy Structure in IllustrisTNG and EAGLE Simulations},
+    journal = {The Astrophysical Journal},
+}
+```
+
+## 文档
 
 完整文档见： [readthedocs](https://gal3d.readthedocs.io)
 
@@ -13,7 +56,7 @@ Gal3D 是一个用于构建和分析星系三维形态模型的 Python 库，面
 > 文档源码仓库：[gal3d-docs](https://github.com/GalaxySimAnalytics/gal3d-docs)
 
 
-### 安装
+## 安装
 
 克隆仓库并以可编辑模式（-e）安装：
 
@@ -45,7 +88,7 @@ gal3d 依赖：
 - **optimagic**
 </details>
 
-### 快速开始
+## 快速开始
 
 ```python
 from gal3d.analyzer import Gal3DAnalyzer
@@ -57,7 +100,7 @@ model = analyzer.fit()
 更详细的说明与示例请见 [gal3d-docs](https://gal3d.readthedocs.io)。
 
 
-### 方法概览
+## 方法概览
 
 ![Method overview](./figure/gal3d_methodology.png)
 
@@ -90,7 +133,7 @@ $$
 
 
 
-### 开发环境
+## 开发环境
 
 推荐使用 [uv](https://docs.astral.sh/uv/) (`curl -LsSf https://astral.sh/uv/install.sh | sh`) 配置开发环境。
 
@@ -112,6 +155,6 @@ uv sync --extra dev --extra tests --extra optimizer
 uv run pre-commit install
 ```
 
-### 许可证
+## 许可证
 
 [MIT License](./LICENSE)

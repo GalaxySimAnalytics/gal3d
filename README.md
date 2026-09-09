@@ -1,10 +1,54 @@
-### Introduction
+# Gal3D
 
-Gal3D is a Python library for constructing and analyzing three-dimensional galaxy morphology models. It is designed for building 3D models from simulated particle data and for studying the intrinsic structure of galaxies in simulations.
+A Python library for constructing and analyzing three-dimensional galaxy morphology models from simulated particle data, designed to build 3D models and study the intrinsic structure of galaxies in cosmological simulations.
 
 [中文 README](README_cn.md)
 
-### Documentation
+![Python >= 3.10](https://img.shields.io/badge/python-%3E%3D3.10-blue)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+[![Docs](https://readthedocs.org/projects/gal3d/badge/?version=latest)](https://gal3d.readthedocs.io)
+[![Paper](https://img.shields.io/badge/paper-ApJ%201008%2C%20223-blue)](https://doi.org/10.3847/1538-4357/ae994c)
+
+## Table of Contents
+
+- [Introduction](#introduction)
+- [Citation](#citation)
+- [Documentation](#documentation)
+- [Installation](#installation)
+- [Quick Start](#quick-start)
+- [Method Overview](#method-overview)
+- [Development Setup](#development-setup)
+- [License](#license)
+
+## Introduction
+
+Gal3D is a Python library for constructing and analyzing three-dimensional galaxy morphology models. It is designed for building 3D models from simulated particle data and for studying the intrinsic structure of galaxies in simulations.
+
+## Citation
+
+If you use Gal3D in your research, please cite the following paper:
+
+> Lu, S., & Du, M. 2026, ApJ, 1008, 223. doi:[10.3847/1538-4357/ae994c](https://doi.org/10.3847/1538-4357/ae994c)
+
+BibTeX:
+
+```bibtex
+@article{Lu_2026,
+    doi = {10.3847/1538-4357/ae994c},
+    url = {https://doi.org/10.3847/1538-4357/ae994c},
+    year = {2026},
+    month = {sep},
+    publisher = {The American Astronomical Society},
+    volume = {1008},
+    number = {2},
+    pages = {223},
+    author = {Lu, Shuai and Du, Min},
+    title = {Gal3D: Superellipsoid Modeling of Radial Three-dimensional Galaxy Structure in IllustrisTNG and EAGLE Simulations},
+    journal = {The Astrophysical Journal},
+}
+```
+
+## Documentation
 
 The documentation is available at [readthedocs](https://gal3d.readthedocs.io).
 
@@ -13,7 +57,7 @@ The documentation is available at [readthedocs](https://gal3d.readthedocs.io).
 
 
 
-### Installation
+## Installation
 
 Clone the repository and install in editable (-e) mode:
 
@@ -48,7 +92,7 @@ pip install -e .
 
 
 
-### Quick Start
+## Quick Start
 
 ```python
 from gal3d.analyzer import Gal3DAnalyzer
@@ -60,7 +104,7 @@ model = analyzer.fit()
 See [gal3d-docs](https://gal3d.readthedocs.io) for detailed documentation and examples.
 
 
-### Method Overview
+## Method Overview
 
 ![Method overview](./figure/gal3d_methodology.png)
 
@@ -93,7 +137,7 @@ Compared to the ellipsoid model:
 
 
 
-### Development Setup
+## Development Setup
 
 Prerequisites: [uv](https://docs.astral.sh/uv/) (`curl -LsSf https://astral.sh/uv/install.sh | sh`)
 
@@ -113,6 +157,6 @@ uv sync --extra dev --extra tests --extra optimizer
 uv run pre-commit install
 ```
 
-### License
+## License
 
 [MIT License](./LICENSE)

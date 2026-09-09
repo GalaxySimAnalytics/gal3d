@@ -22,7 +22,7 @@ keywords:
 license: MIT
 preferred-citation:
   type: article
-  title: "Gal3D: Superellipsoid Modeling of Radial 3D Galaxy Structure in IllustrisTNG and EAGLE Simulations"
+  title: "Gal3D: Superellipsoid Modeling of Radial Three-dimensional Galaxy Structure in IllustrisTNG and EAGLE Simulations"
   authors:
     - family-names: Lu
       given-names: Shuai
@@ -33,4 +33,10 @@ preferred-citation:
       orcid: "https://orcid.org/0000-0001-9953-0359"
       affiliation: "Department of Astronomy, Xiamen University"
   journal: "The Astrophysical Journal"
-  status: "submitted"
+  volume: 1008
+  issue: 2
+  pages: 223
+  year: 2026
+  month: 9
+  doi: 10.3847/1538-4357/ae994c
+  url: "https://doi.org/10.3847/1538-4357/ae994c"

@@ -4,10 +4,10 @@
 
 [English README](README.md)
 
-![Python >= 3.10](https://img.shields.io/badge/python-%3E%3D3.10-blue)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-[![Docs](https://readthedocs.org/projects/gal3d/badge/?version=latest)](https://gal3d.readthedocs.io)
-[![Paper](https://img.shields.io/badge/paper-ApJ%201008%2C%20223-blue)](https://doi.org/10.3847/1538-4357/ae994c)
+![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-blue)
+[![MIT 许可证](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+[![文档](https://img.shields.io/badge/Docs-Read%20the%20Docs-brightgreen)](https://gal3d.readthedocs.io)
+[![论文](https://img.shields.io/badge/Paper-ApJ%201008%20223-5bc0de)](https://doi.org/10.3847/1538-4357/ae994c)
 
 ## 目录
 

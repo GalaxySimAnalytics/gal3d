@@ -71,3 +71,53 @@ def test_lookup_contracts(models):
         with pytest.raises(KeyError):
             models["a_err"]
         assert models.get("a", index=9, default="sentinel") == "sentinel"
+
+
+def test_display_truncates_consistently_and_preserves_row_ids(models):
+    model = models + models + models + models
+    text = repr(model)
+    html = model._repr_html_()
+    assert "[12 rows" in text and "⋮" in text
+    assert "showing first 5 and last 5 of 12 rows" in html
+    assert "<td class='mr-col-rowid'>4</td>" in html
+    assert "<td class='mr-col-rowid'>5</td>" not in html
+    assert "<td class='mr-col-rowid'>7</td>" in html
+    assert "⋮" not in repr(model[:10])
+    assert "⋮" not in repr(model.head(11))
+    assert "showing all 11 rows" in model.tail(11)._repr_html_()
+    assert "showing first" in model.tail(11, show_all=False)._repr_html_()
+    assert "(empty)" in model[:0]._repr_html_()
+    assert "(empty)" in repr(model[:0])
+
+
+def test_display_distinguishes_fitted_errors_and_html_escapes_labels():
+    structure = StructureCore("RotateOnly", "Ellipsoid")
+    params = structure.parameters.new(a=1)
+    params["a"].err = 0.25
+    fitted = ModelResult(structure, OptimizeResult(cost=1e6), params)
+    free = FreeModel(structure, [params])
+    for display in (repr(fitted), fitted._repr_html_()):
+        assert "1.000±0.250" in display
+        assert "1.000e+06" in display
+    assert "±" not in repr(free)
+    assert "&lt;x&gt;" in FreeModel(structure, [{"<x>": 1}])._repr_html_()
+
+
+@pytest.mark.parametrize("render", [repr, ModelResult._repr_html_])
+def test_display_reads_only_visible_costs(render):
+    class Counted(OptimizeResult):
+        reads = 0
+
+        @property
+        def cost(self):
+            type(self).reads += 1
+            return 1.0
+
+    structure = StructureCore("RotateOnly", "Ellipsoid")
+    row = ModelResult(structure, Counted(), structure.parameters)
+    many = row[[0] * 100]
+    render(many)
+    assert Counted.reads == 10
+    Counted.reads = 0
+    render(many.head(100))
+    assert Counted.reads == 100

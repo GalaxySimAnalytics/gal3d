@@ -21,6 +21,8 @@ from gal3d.shape import Structure3D, StructureCore
 from .optimizer import OptimizeResult
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from .parameter import Parameter, Parameters
     from .resultplot import ResultErrorbar, ResultPlot, ResultScatter
 
@@ -28,6 +30,7 @@ logger = logging.getLogger("gal3d.optimization.result")
 
 
 _Row = TypeVar("_Row")
+_DISPLAY_EDGE = 5
 
 
 def _select_rows(rows: list[_Row], selector: slice | np.ndarray) -> list[_Row]:
@@ -312,22 +315,22 @@ class Models(ABC):
                 return f"{base}±{err_s}"
         return base
 
-    def _table_records(self, nd: int = 3) -> list[dict[str, str]]:
-        """Generate records for table display.  Each record is one parameter set.
-
-        Calls :meth:`_extra_columns`, :meth:`_extra_cell`, and
-        :meth:`_show_param_err` so subclasses can inject extra columns and
-        control error display without duplicating the loop.
-        """
-        if len(self) == 0:
-            return []
-
+    def _display_table(self, nd: int = 3) -> tuple[list[str], list[dict[str, str] | None]]:
+        """Build only visible text and HTML rows, using None to mark an omitted range."""
         param_names = list(self.keys())
         show_err = self._show_param_err()
         extra_cols = self._extra_columns()
-        records: list[dict[str, str]] = []
+        records: list[dict[str, str] | None] = []
 
-        for idx in range(len(self)):
+        total = len(self)
+        indices: Iterable[int | None] = range(total)
+        if not self._display_show_all and total > 2 * _DISPLAY_EDGE:
+            indices = (*range(_DISPLAY_EDGE), None, *range(total - _DISPLAY_EDGE, total))
+
+        for idx in indices:
+            if idx is None:
+                records.append(None)
+                continue
             row: dict[str, str] = {"#": str(idx)}
             for col in extra_cols:
                 row[col] = self._extra_cell(idx, col, nd)
@@ -338,7 +341,7 @@ class Models(ABC):
                 except (KeyError, IndexError):
                     row[name] = "—"
             records.append(row)
-        return records
+        return ["#", *extra_cols, *param_names], records
 
     # ------------------------------------------------------------------
     # __repr__
@@ -356,19 +359,7 @@ class Models(ABC):
         if len(self) == 0:
             return header + "\n(empty)\n"
 
-        records = self._table_records()
-        extra_cols = self._extra_columns()
-        cols = ["#"] + extra_cols + list(self.keys())
-
-        total = len(records)
-        edge = 5
-        force_show_all = bool(getattr(self, "_display_show_all", False))
-        truncated = not force_show_all and total > 2 * edge
-        display_rows: list[dict[str, str] | None]
-        if truncated:
-            display_rows = list(records[:edge]) + [None] + list(records[-edge:])
-        else:
-            display_rows = list(records)
+        cols, display_rows = self._display_table()
 
         # column widths
         col_w = {c: len(c) for c in cols}
@@ -392,8 +383,8 @@ class Models(ABC):
         lines.append(sep)
 
         n_params = len(list(self.keys()))
-        note = f"[{total} rows × {n_params} parameters]"  # ×
-        if truncated:
+        note = f"[{len(self)} rows × {n_params} parameters]"  # ×
+        if None in display_rows:
             note += "  —  head(n) / tail(n) to select rows"  # —
         lines.append(note)
         return "\n".join(lines) + "\n"
@@ -422,20 +413,7 @@ class Models(ABC):
                 summary_parts.append(_html_escape(info[key]))
         summary_text = "&nbsp;&#124;&nbsp;".join(summary_parts) + "&nbsp;&#124;"
 
-        records = self._table_records()
-        extra_cols = self._extra_columns()
-        param_names = list(self.keys())
-        cols = ["#"] + extra_cols + param_names
-
-        total = len(records)
-        edge = 5
-        force_show_all = bool(getattr(self, "_display_show_all", False))
-        truncated = not force_show_all and total > 2 * edge
-        display_rows: list[dict[str, str] | None]
-        if truncated:
-            display_rows = list(records[:edge]) + [None] + list(records[-edge:])
-        else:
-            display_rows = list(records)
+        cols, display_rows = self._display_table()
 
         def _col_class(col: str) -> str:
             if col == "#":
@@ -455,15 +433,15 @@ class Models(ABC):
         tbody = "\n".join(body_parts)
 
         note_html = ""
-        if truncated:
+        if None in display_rows:
             note_html = (
-                f"<div class='mr-note'>showing first {edge} and last {edge}"
-                f" of {total} rows &mdash; use"
+                f"<div class='mr-note'>showing first {_DISPLAY_EDGE} and last {_DISPLAY_EDGE}"
+                f" of {len(self)} rows &mdash; use"
                 " <code>head(n)</code>&nbsp;/&nbsp;<code>tail(n)</code>"
                 " or slicing to select rows.</div>"
             )
-        elif force_show_all:
-            note_html = f"<div class='mr-note'>showing all {total} rows (via head&nbsp;/&nbsp;tail).</div>"
+        elif self._display_show_all:
+            note_html = f"<div class='mr-note'>showing all {len(self)} rows (via head&nbsp;/&nbsp;tail).</div>"
 
         return (
             "<div class='mr-wrapper'>"
@@ -578,7 +556,7 @@ class ModelResult(Models):
     def _extra_cell(self, idx: int, col: str, nd: int) -> str:
         if col == "cost":
             try:
-                c = self.cost[idx]
+                c = self._opt_results[idx].cost
             except IndexError:
                 return "—"
             if isinstance(c, (int, float, np.number)) and not np.isnan(c):

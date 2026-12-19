@@ -17,7 +17,7 @@ from numpy.typing import NDArray
 from gal3d.plugin import PluginBase, PluginManager
 from gal3d.util.func_cache import CacheDict
 
-from .show import ImageData
+from .image import ImageData
 
 __all__ = ["ModelProjectorBase", "ModelProjector"]
 
@@ -42,7 +42,7 @@ class ModelProjectorBase(PluginBase):
     Examples
     --------
     >>> from gal3d.visualization.model_projector import ModelProjectorBase
-    >>> from gal3d.visualization.show import ImageData
+    >>> from gal3d.visualization.image import ImageData
     >>> import numpy as np
     >>>
     >>> class SimpleDensityProjector(ModelProjectorBase):

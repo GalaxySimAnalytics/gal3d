@@ -29,3 +29,15 @@ Started at ef60da8 on an isolated worktree. Windows x64, CPython 3.12.16, NumPy 
 - 271ec9e unified iteration setup and removed the unused binning path. The leaking lower-bound regression now passes. Both workflows matched the original numerical output in 32 scenarios across three radii.
 - b9ce92e consolidated model reconstruction. Five tests exercise legacy and current storage, nullable text, fallback metadata, selected columns, supplied structures and the single-open HDF5 path.
 - Registry snapshots now drive workflow dispatch and stub generation. Five contracts passed. Regenerating all nine managers with the locked tooling reproduced their checked-in stubs.
+
+- 90238d8 scopes logger level, propagation and handler cleanup to the display operation, including errors. 0b860c7 binds solver arguments once in OptimizerBase. All four installed backends passed 13 cases.
+- d42468b shares nine derived functions, estimates, labels and bounds. Ordinary and shaped ellipticity corrections remain separate. c3ae241 consolidated Euler operations and matched 78,840 values across four coordinate plugins.
+- c705f70 uses the configuration schema for corrections, enumeration and updates. A reproduced method-shadowing failure now gives an unknown-field warning. JSON/YAML and both plugin list formats passed.
+- 109cf29 aligns row selection for FreeModel and ModelResult. 80444eb shares visible-row selection for text and HTML. On 1,000 rows, collapsed output reads 10 costs instead of 1,000,000. All 32 sampled representations matched.
+- 3bfb3f1 moved shell bounds and seed application into one local policy. Forty two-radius SciPy fits matched exactly. Existing free ellipticities retain the original seed in the second phase.
+
+## Scientific questions from review
+
+- ShiftEuler inherits EulerShift quick methods despite a different transform order. The rotation Jacobians also differ from finite differences on sample inputs. Preserve the published conventions until reference expectations and allowed numerical changes are agreed.
+- Explicit center seeds lose rejected axes across shells. The fit currently mutates the supplied dictionary. Decide whether an isolated copy should retain this filtering across the sequence.
+- A projected line grid computes model sight lines relative to the center while reporting the supplied world bounds. Retain this convention for asymmetric viewports pending a coordinate-frame decision.

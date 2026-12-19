@@ -7,8 +7,8 @@ from tqdm import tqdm
 
 from gal3d.optimization.result import Models
 from gal3d.util.array_operate import Rotate
+from gal3d.visualization.image import ImageData
 from gal3d.visualization.model_projector import ModelProjectorBase
-from gal3d.visualization.show import ImageData
 
 logger = logging.getLogger("gal3d.visualization.ModelProjector")
 
@@ -42,21 +42,16 @@ class ProjectorLineIntegration(ModelProjectorBase):
             self.model_sel = self.model_sel[sel]
 
     def _setup_grid(self, x_range, y_range, nbins):
-        """Set up the projection grid and calculate bin centers."""
+        """Compute centered sight lines in the model frame."""
         deproject_array = np.ones((nbins, nbins), dtype=np.float64)
         cen_indices = np.array(deproject_array.shape) / 2 - 0.5
         indices = np.transpose(np.nonzero(deproject_array))
         pos = np.zeros((nbins * nbins, 2), dtype=np.float64)
 
-        xs = np.linspace(x_range[0], x_range[1], nbins + 1)
-        ys = np.linspace(y_range[0], y_range[1], nbins + 1)
-        xs = 0.5 * (xs[:-1] + xs[1:])
-        ys = 0.5 * (ys[:-1] + ys[1:])
-
         pos[:, 0] = (indices - cen_indices)[:, 0] * (x_range[1] - x_range[0]) / nbins
         pos[:, 1] = (indices - cen_indices)[:, 1] * (y_range[1] - y_range[0]) / nbins
 
-        return indices, pos, xs, ys
+        return indices, pos
 
     def _prepare_sight_lines(self, pos, z_range, rotation=None):
         """Prepare the sight lines for integration."""
@@ -148,13 +143,11 @@ class ProjectorLineIntegration(ModelProjectorBase):
 
         Returns
         -------
-        tuple: A tuple containing:
-            - deproject_array.T (numpy.ndarray): The transposed 2D array of integrated values.
-            - xs (numpy.ndarray): The x-coordinates of the bin centers.
-            - ys (numpy.ndarray): The y-coordinates of the bin centers.
+        ImageData
+            The projected values and their pixel centers in (y, x) order.
         """
         # Set up projection grid
-        indices, pos, xs, ys = self._setup_grid(x_range, y_range, nbins)
+        indices, pos = self._setup_grid(x_range, y_range, nbins)
 
         # Prepare sight lines
         pos1, pos2 = self._prepare_sight_lines(pos, z_range, rotation)
@@ -165,4 +158,4 @@ class ProjectorLineIntegration(ModelProjectorBase):
         # Integrate profiles
         deproject_array = self._integrate_profiles(intersections, parameters, ind_total, indices, nbins)
 
-        return ImageData(value=deproject_array.T, xs=xs, ys=ys, xrange=x_range, yrange=y_range)
+        return ImageData.from_grid(deproject_array.T, x_range, y_range)

@@ -23,7 +23,7 @@ from .density_estimator import DensityEstimator, DensityEstimatorBase
 from .global_calculator import GlobalCalculator
 
 if TYPE_CHECKING:
-    from gal3d.visualization.show import ImageData
+    from gal3d.visualization.image import ImageData
 
 
 class Particles(GlobalCalculator, DensitySource):

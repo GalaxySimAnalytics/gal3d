@@ -7,7 +7,7 @@ from libc.string cimport memcpy
 import numpy as np
 
 from gal3d import config
-from .model_projector import ImageData
+from .image import ImageData
 
 
 
@@ -167,11 +167,7 @@ cdef class PyRenderImage:
 
         x_range = (self.cpp_image.image_grid.xmin, self.cpp_image.image_grid.xmax)
         y_range = (self.cpp_image.image_grid.ymin, self.cpp_image.image_grid.ymax)
-        xs = np.linspace(x_range[0], x_range[1], nx + 1)
-        ys = np.linspace(y_range[0], y_range[1], ny + 1)
-        xs = 0.5 * (xs[:-1] + xs[1:])
-        ys = 0.5 * (ys[:-1] + ys[1:])
-        return ImageData(arr, xs, ys, tuple(x_range), tuple(y_range))
+        return ImageData.from_grid(arr, x_range, y_range)
 
 
 cdef class PyRenderImageFloat:
@@ -219,11 +215,7 @@ cdef class PyRenderImageFloat:
 
         x_range = (self.cpp_image.image_grid.xmin, self.cpp_image.image_grid.xmax)
         y_range = (self.cpp_image.image_grid.ymin, self.cpp_image.image_grid.ymax)
-        xs = np.linspace(x_range[0], x_range[1], nx + 1)
-        ys = np.linspace(y_range[0], y_range[1], ny + 1)
-        xs = 0.5 * (xs[:-1] + xs[1:])
-        ys = 0.5 * (ys[:-1] + ys[1:])
-        return ImageData(arr, xs, ys, tuple(x_range), tuple(y_range))
+        return ImageData.from_grid(arr, x_range, y_range)
 
 
 def get_kernel():

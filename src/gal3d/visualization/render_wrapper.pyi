@@ -1,6 +1,6 @@
 import numpy as np
 
-from .show import ImageData
+from .image import ImageData
 
 class PyCubicSplineSmoothingKernel:
     def __call__(self, r: float) -> float: ...

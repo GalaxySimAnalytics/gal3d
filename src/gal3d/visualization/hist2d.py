@@ -15,8 +15,8 @@ import numpy as np
 from gal3d.configuration import config
 from gal3d.util.array_operate import Rotate
 
+from .image import ImageData, bin_centers
 from .render_wrapper import PyRenderImage, PyRenderImageFloat, get_kernel, get_render_image
-from .show import ImageData
 
 
 def which_pos_to_rotation(which_pos: Sequence[int]) -> np.ndarray:
@@ -133,10 +133,7 @@ def hist_2d(
         area = np.diff(xs).reshape(-1, 1) * np.diff(ys)
         hist = hist / area
 
-    xs = 0.5 * (xs[:-1] + xs[1:])
-    ys = 0.5 * (ys[:-1] + ys[1:])
-
-    return ImageData(hist, xs, ys, x_range, y_range)
+    return ImageData(hist, bin_centers(xs), bin_centers(ys), x_range, y_range)
 
 
 @overload

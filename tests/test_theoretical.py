@@ -169,7 +169,7 @@ class TestDensityCombination:
         ax.set_xlabel('a')
         ax.set_ylabel('Ellipticity')
         ax.set_ylim(0.01,0.99)
-        ax.legend(["$\epsilon_{ac}$", "$\epsilon_{ab}$"])
+        ax.legend([r"$\epsilon_{ac}$", r"$\epsilon_{ab}$"])
         out = out_dir / "test_combined_density_shape_profile.png"
         fig.savefig(out, dpi=150, bbox_inches="tight")
         assert out.exists()

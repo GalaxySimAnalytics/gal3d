@@ -22,14 +22,14 @@ from datetime import datetime
 class _Ansi:
     """ANSI escape-code constants."""
 
-    BLUE   = "\033[94m"
-    CYAN   = "\033[96m"
-    GREEN  = "\033[92m"
+    BLUE = "\033[94m"
+    CYAN = "\033[96m"
+    GREEN = "\033[92m"
     YELLOW = "\033[93m"
-    RED    = "\033[91m"
-    BOLD   = "\033[1m"
-    DIM    = "\033[2m"
-    RESET  = "\033[0m"
+    RED = "\033[91m"
+    BOLD = "\033[1m"
+    DIM = "\033[2m"
+    RESET = "\033[0m"
 
 
 def _tty_supports_color(stream: object = sys.stdout) -> bool:
@@ -62,15 +62,11 @@ class ToolLogger:
     """
 
     def __init__(
-        self,
-        *,
-        use_color: bool | None = None,
-        use_unicode: bool | None = None,
-        timestamps: bool = False,
+        self, *, use_color: bool | None = None, use_unicode: bool | None = None, timestamps: bool = False
     ) -> None:
-        self._color   = _tty_supports_color()    if use_color   is None else use_color
+        self._color = _tty_supports_color() if use_color is None else use_color
         self._unicode = _stdout_supports_unicode() if use_unicode is None else use_unicode
-        self._ts      = timestamps
+        self._ts = timestamps
 
     # ── internals ────────────────────────────────────────────────────────────
 

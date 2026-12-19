@@ -58,8 +58,8 @@ Pytest also accounts for implicit package initialization when a dependency cross
 Run `uv sync --locked --extra tests --extra dev --extra optimizer` in a new worktree. Run `make check` and `make test` before integration. On systems without Make the commands are
 
 ```sh
-uv run --no-sync ruff check --no-fix src/gal3d
-uv run --no-sync ruff format --check src/gal3d
+uv run --no-sync ruff check --no-fix
+uv run --no-sync ruff format --check
 uv run --no-sync python .tools/check_types.py
 uv run --no-sync python .tools/generate_plugin_stubs.py --check
 uv run --no-sync pytest tests/ --cov=gal3d --cov-report=term-missing

@@ -3,10 +3,9 @@ import importlib
 import numpy as np
 import pytest
 
+from gal3d.shape import coordinate_plugins
 from gal3d.shape.coordinate_plugins import EulerShift, RotateOnly, ShiftEuler, ShiftOnly
 from gal3d.shape.coordinate_plugins._rotation_eular_util import EulerAngles
-import gal3d.shape.coordinate_plugins as coordinate_plugins
-
 
 
 class TestCoordinatePluginPackage:
@@ -73,7 +72,9 @@ class TestRotateOnly:
         assert "R_{z}" in coord._latex_other
 
     def test_estimate_fallback_and_derived_rotation_values(self, monkeypatch):
-        monkeypatch.setattr(EulerAngles, "from_matrix", classmethod(lambda cls, matrix: (_ for _ in ()).throw(ValueError("bad matrix"))))
+        monkeypatch.setattr(
+            EulerAngles, "from_matrix", classmethod(lambda cls, matrix: (_ for _ in ()).throw(ValueError("bad matrix")))
+        )
         assert RotateOnly.estimate_parameters(np.eye(3)) == {"ang1": 0.0, "ang2": 0.0, "ang3": 0.0}
 
         coord = RotateOnly(ang1=0.2, ang2=-0.1, ang3=0.3)
@@ -95,7 +96,9 @@ class TestEulerShiftAndShiftEuler:
         transformed = coord(pos)
         np.testing.assert_allclose(coord.inverse(transformed), pos, atol=1e-12)
         np.testing.assert_allclose(EulerShift.quick_call(0.5, -0.25, 0.75, 0.1, 0.2, -0.1, pos), transformed)
-        np.testing.assert_allclose(EulerShift.quick_inverse(0.5, -0.25, 0.75, 0.1, 0.2, -0.1, transformed), pos, atol=1e-12)
+        np.testing.assert_allclose(
+            EulerShift.quick_inverse(0.5, -0.25, 0.75, 0.1, 0.2, -0.1, transformed), pos, atol=1e-12
+        )
 
         jacobian = coord.jacobian(pos)
         quick_jacobian = EulerShift.quick_jacobian(0.5, -0.25, 0.75, 0.1, 0.2, -0.1, pos)
@@ -115,7 +118,9 @@ class TestEulerShiftAndShiftEuler:
         assert "begin" in coord._latex_other
 
     def test_euler_shift_estimate_fallback(self, monkeypatch):
-        monkeypatch.setattr(EulerAngles, "from_matrix", classmethod(lambda cls, matrix: (_ for _ in ()).throw(ValueError("bad matrix"))))
+        monkeypatch.setattr(
+            EulerAngles, "from_matrix", classmethod(lambda cls, matrix: (_ for _ in ()).throw(ValueError("bad matrix")))
+        )
         estimated = EulerShift.estimate_parameters([[1.0, 2.0, 3.0], [3.0, 4.0, 5.0]])
         assert estimated == {"x": 2.0, "y": 3.0, "z": 4.0, "ang1": 0.0, "ang2": 0.0, "ang3": 0.0}
 
@@ -152,9 +157,9 @@ def test_folded_axis_angles_and_uncertainties(plugin, ang1, ang3):
         if outer == np.pi / 2:
             error = 0.0
         else:
-            error = np.hypot(
-                sigma * np.sin(outer) * np.cos(ang2), 0.02 * np.cos(outer) * np.sin(ang2)
-            ) / np.sin(expected)
+            error = np.hypot(sigma * np.sin(outer) * np.cos(ang2), 0.02 * np.cos(outer) * np.sin(ang2)) / np.sin(
+                expected
+            )
         assert params[f"{axis}_axis_angle"] == pytest.approx(expected)
         assert params[f"{axis}_axis_angle_err"] == pytest.approx(error, abs=1e-9)
 

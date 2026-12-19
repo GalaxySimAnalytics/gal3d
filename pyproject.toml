@@ -96,10 +96,7 @@ dev = [
 [tool.ruff]
 line-length = 120
 target-version = "py310"
-exclude = [
-    "tests/",
-    "docs/"
-]
+include = ["src/gal3d/**/*.py", "src/gal3d/**/*.pyi", "tests/**/*.py", ".tools/*.py", "setup.py"]
 
 [tool.ruff.format]
 # Enable reformatting of code snippets in docstrings.

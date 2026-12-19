@@ -66,32 +66,31 @@ class TestModelResultBehavior:
         assert isinstance(dir(res_ellipsoid_s), list)
         assert isinstance(repr(res_ellipsoid_s), str)
         assert isinstance(len(res_ellipsoid_s), int)
-    
+
     def test_result_getitem(self, res_ellipsoid_s: ModelResult):
-        res_1 = res_ellipsoid_s[0,2,3,5]
+        res_1 = res_ellipsoid_s[0, 2, 3, 5]
         assert isinstance(res_1, ModelResult)
         with pytest.raises(TypeError):
-            res_ellipsoid_s[1,0.8]
+            res_ellipsoid_s[1, 0.8]
 
-        res_1 = res_ellipsoid_s[[0,2,3,5]]
+        res_1 = res_ellipsoid_s[[0, 2, 3, 5]]
         assert isinstance(res_1, ModelResult)
-        
+
         res_1 = res_ellipsoid_s["eps_ab"]
         assert isinstance(res_1, np.ndarray)
-        
+
         res_1 = res_ellipsoid_s["eps_ab_err"]
         assert isinstance(res_1, np.ndarray)
-        
+
         with pytest.raises(KeyError):
             res_ellipsoid_s["non_existent_key"]
-        
+
         res_1 = res_ellipsoid_s[5]
         res_1 = res_ellipsoid_s[-10]
-        
+
         res_1 = res_ellipsoid_s[np.ones(len(res_ellipsoid_s), dtype=bool)]
         assert isinstance(res_1, ModelResult)
-    
-    
+
     def test_ipython(self, res_ellipsoid_s: ModelResult):
         """Test ModelResult IPython display."""
         html = res_ellipsoid_s._repr_html_()
@@ -101,10 +100,10 @@ class TestModelResultBehavior:
         assert isinstance(text, str)
         assert "ModelResult" in text
         res_ellipsoid_s._ipython_key_completions_()
-    
+
     def test_attribute_access(self, res_ellipsoid_s: ModelResult):
         assert res_ellipsoid_s.cost.shape == (len(res_ellipsoid_s),)
-    
+
     def test_head_and_tail(self, res_ellipsoid_s: ModelResult):
         head = res_ellipsoid_s.head(5)
         tail = res_ellipsoid_s.tail(5)
@@ -112,8 +111,6 @@ class TestModelResultBehavior:
         assert isinstance(tail, ModelResult)
         assert len(head) == 5
         assert len(tail) == 5
-        
-        
 
     def test_result_get(self, res_ellipsoid_s: ModelResult):
         """Test ModelResult get method."""
@@ -131,7 +128,6 @@ class TestModelResultBehavior:
         """Test ModelResult invalid attribute access."""
         with pytest.raises(AttributeError):
             _ = res_ellipsoid_s.non_existent_attribute
-
 
     def test_result_addition(self, res_ellipsoid_s: ModelResult):
         """Test addition of ModelResult objects."""
@@ -169,6 +165,7 @@ def test_model_result_generate_methods(res_ellipsoid_s: ModelResult):
     res_ellipsoid_s[15].generate_slice2D(n_bins=8)
     res_ellipsoid_s[20].generate_points(32)
 
+
 # --- Visualization and field tests ---
 def test_gal3d_field_and_visualization(gal: Gal3DAnalyzer, res_ellipsoid_s: ModelResult, out_dir):
     """Test Gal3DAnalyzer field methods and visualization."""
@@ -181,11 +178,10 @@ def test_gal3d_field_and_visualization(gal: Gal3DAnalyzer, res_ellipsoid_s: Mode
     gal.field.gradient_ray_n(10)
     gal.field.generate(2.1)
     gal.field.generate_by_f(1e7)
-    ellipsoid_s_model = ModelProjector.get_plugin('ProjectorLineIntegration')(res_ellipsoid_s)
-    box_lh_max = np.max(res_ellipsoid_s['a']) * 1.1
+    ellipsoid_s_model = ModelProjector.get_plugin("ProjectorLineIntegration")(res_ellipsoid_s)
+    box_lh_max = np.max(res_ellipsoid_s["a"]) * 1.1
     zoom_lh_max = box_lh_max / 4
-    
-    
+
     assert len(gal.density_source.pos) == len(gal.density_source.mass) == len(gal.density_source.hsm)
     # is finite and non infinite values
     assert np.isfinite(gal.density_source.pos).all()
@@ -196,7 +192,8 @@ def test_gal3d_field_and_visualization(gal: Gal3DAnalyzer, res_ellipsoid_s: Mode
 
     out = out_dir / "test_gal3d_field_and_visualization.png"
     fig = show_image_model_residual(
-        gal.density_source, ellipsoid_s_model,
+        gal.density_source,
+        ellipsoid_s_model,
         large_box_x_range=(-box_lh_max, box_lh_max),
         large_box_y_range=(-box_lh_max, box_lh_max),
         zoom_x_range=(-zoom_lh_max, zoom_lh_max),
@@ -207,10 +204,11 @@ def test_gal3d_field_and_visualization(gal: Gal3DAnalyzer, res_ellipsoid_s: Mode
         nlevels_large=0,
         nlevels_zoom=22,
         savefile=out,
-        render=True
+        render=True,
     )
     assert fig.axes
     assert out.exists()
+
 
 def test_gal3d_analyzer_fit_single_radius(gal: Gal3DAnalyzer):
     """Test fitting with a single radius value."""
@@ -224,26 +222,30 @@ def test_bar_characterizer_plugin():
     """Test the Bar characterizer plugin availability."""
     assert Characterizer.get_plugin("Bar") is Bar
 
+
 def test_bar_measure(res_ellipsoid_s: ModelResult):
     """Test the measure method of the Bar characterizer plugin using ModelResult data."""
     bar = Bar(res_ellipsoid_s)
     result = bar.measure(other_keys=["sa"])
     assert result["flag"] == 1
 
+
 def test_disk_characterizer_plugin():
     """Test the Disk characterizer plugin availability."""
     assert Characterizer.get_plugin("Disk") is Disk
+
 
 def test_disk_measure(res_ellipsoid_s: ModelResult):
     """Test the measure method of the Disk characterizer plugin using ModelResult data."""
     disk = Disk(res_ellipsoid_s)
     result = disk.measure(other_keys=["sa"])
     assert result["flag"] == 1
-    
+
 
 def test_hdf5_model_io_plugin():
     """Test the HDF5ModelIO plugin availability."""
     assert ModelIO.get_plugin("HDF5ModelIO") is HDF5ModelIO
+
 
 def test_model_save_load_hdf5(res_ellipsoid_s: ModelResult, tmp_path):
     """Test saving and loading a ModelResult using HDF5ModelIO."""

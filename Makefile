@@ -23,11 +23,11 @@ setup:
 
 # ── Code quality ────────────────────────────────────────────────────────────
 lint:
-	uv run --no-sync ruff check --no-fix src/gal3d/
-	uv run --no-sync ruff format --check src/gal3d/
+	uv run --no-sync ruff check --no-fix
+	uv run --no-sync ruff format --check
 
 format:
-	uv run --no-sync ruff format src/gal3d/
+	uv run --no-sync ruff format
 
 typecheck:
 	$(TOOLS_RUN) .tools/check_types.py

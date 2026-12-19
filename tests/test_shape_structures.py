@@ -121,7 +121,7 @@ def fake_shape_plugins():
         @staticmethod
         def quick_jacobian(*, scale, pos):
             radius = np.linalg.norm(_as_pos(pos), axis=1)
-            return (-radius / scale ** 2,)
+            return (-radius / scale**2,)
 
     @FakeRadiusGeometry.derived
     def doubled_scale(params):
@@ -235,7 +235,9 @@ class TestStructureCore:
 
         x_edge, y_edge = core.generate_edge2D(angle_bins=np.linspace(0.0, np.pi, 4), radius_bins=np.array([0.5, 1.0]))
         assert x_edge.shape == y_edge.shape == (4,)
-        rotated_edge = core.generate_edge2D(angle_bins=np.linspace(0.0, np.pi, 3), radius_bins=np.array([1.0]), rotation=np.eye(3))
+        rotated_edge = core.generate_edge2D(
+            angle_bins=np.linspace(0.0, np.pi, 3), radius_bins=np.array([1.0]), rotation=np.eye(3)
+        )
         assert rotated_edge[0].shape == (3,)
         with pytest.raises(ValueError, match="angle_bins"):
             core.generate_edge2D(angle_bins=np.empty((1, 1)))
@@ -319,13 +321,11 @@ class TestStructure3D:
             residual = curve_structure.calculate_error(pos)
             assert residual.shape == (3,)
 
-        azimuth_structure = Structure3D(coordinate_cls, geometry_cls, demo_rscale_error, "isodensity_curve_dcall_azimuthal")
+        azimuth_structure = Structure3D(
+            coordinate_cls, geometry_cls, demo_rscale_error, "isodensity_curve_dcall_azimuthal"
+        )
         azimuth_residual = azimuth_structure.calculate_error(
-            pos,
-            azimuth_n_mu_bins=2,
-            azimuth_min_count=1,
-            azimuth_min_sin_theta=0.0,
-            azimuth_m=1,
+            pos, azimuth_n_mu_bins=2, azimuth_min_count=1, azimuth_min_sin_theta=0.0, azimuth_m=1
         )
         assert azimuth_residual.ndim == 1
 
@@ -341,14 +341,7 @@ class TestStructure3D:
         assert result._param_sets[0]["scale"] == 1.25
 
     def test_azimuthal_fourier_residual_edge_cases_and_nonempty_case(self):
-        pos = np.array(
-            [
-                [1.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0],
-                [-1.0, 0.0, 0.0],
-                [0.0, -1.0, 0.0],
-            ]
-        )
+        pos = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
         f = np.array([1.0, 1.1, 0.9, 1.2])
         r = np.ones(4)
 

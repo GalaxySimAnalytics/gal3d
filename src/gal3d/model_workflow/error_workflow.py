@@ -151,14 +151,14 @@ class ErrorWorkflow(PluginManager[ErrorWorkflowBase]):
         LookupError
             If no error estimator workflows are available
         """
-        available = cls.available_plugins()
-        if not available:
+        plugins = cls.all_plugins()
+        if not plugins:
             raise LookupError("No error estimator workflows available")
-        if name is not None and name in available:
-            return cls.get_plugin(name)()
+        if name is not None and name in plugins:
+            return plugins[name]()
 
         if result is not None:
-            for wf_cls in cls._plugins.values():
+            for wf_cls in plugins.values():
                 if wf_cls.condition(result):
                     return wf_cls()
 

@@ -23,3 +23,9 @@ Started at ef60da8 on an isolated worktree. Windows x64, CPython 3.12.16, NumPy 
 - Replacing process-wide config or returning immutable arrays from SphVector would affect existing notebooks. Assess concurrency and copying costs before changing these contracts.
 - Segment and ellipsoid error estimation are excluded by the existing coverage policy. Scientific validation and graduation from experimental status require reference outputs.
 - Changing native CPU targeting, OpenMP flags or floating-point tolerances requires release platform and numerical acceptance criteria.
+
+## Reviewed migrations
+
+- 271ec9e unified iteration setup and removed the unused binning path. The leaking lower-bound regression now passes. Both workflows matched the original numerical output in 32 scenarios across three radii.
+- b9ce92e consolidated model reconstruction. Five tests exercise legacy and current storage, nullable text, fallback metadata, selected columns, supplied structures and the single-open HDF5 path.
+- Registry snapshots now drive workflow dispatch and stub generation. Five contracts passed. Regenerating all nine managers with the locked tooling reproduced their checked-in stubs.

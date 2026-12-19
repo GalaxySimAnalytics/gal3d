@@ -231,12 +231,10 @@ class FitWorkflow(PluginManager[FitWorkflowBase]):
         TypeError
             If no valid workflow is found for the object.
         """
-        cls.available_plugins()
-
         if isinstance(obj, str):
             return cls.get_plugin(obj)()
 
-        for wf_cls in cls._plugins.values():
+        for wf_cls in cls.all_plugins().values():
             if wf_cls.condition(obj):
                 return wf_cls()
         raise TypeError("No valid workflow found for input object.")

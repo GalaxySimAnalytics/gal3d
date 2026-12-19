@@ -29,7 +29,7 @@ def _ruff_fix(pyi_path: Path) -> None:
     matching the project convention (e.g. ``uv run ruff check src/gal3d``).
     """
     for args in (
-        ["check", "--fix", "--select", "I", str(pyi_path)],  # isort only
+        ["check", "--fix", str(pyi_path)],
         ["format", str(pyi_path)],
     ):
         try:
@@ -282,9 +282,9 @@ def _run_stubgen_for_module(module_name: str, out_root: Path) -> Path:
 
 
 def gen_manager_pyi(manager: Type[PluginManager]) -> None:
-    # Discover plugins — sorted for deterministic overload order
-    plugins = sorted(manager.available_plugins())
-    plugin_list = ", ".join(plugins) if plugins else "(none)"
+    plugins = manager.all_plugins()
+    names = sorted(plugins)
+    plugin_list = ", ".join(names) if names else "(none)"
     logger.step(f"{manager.__name__}  [{len(plugins)} plugin(s): {plugin_list}]")
 
     module_name = manager.__module__
@@ -301,8 +301,8 @@ def gen_manager_pyi(manager: Type[PluginManager]) -> None:
     # Build plugin import lines and overloads (sorted = deterministic)
     imports: list[str] = []
     overloads_get: list[str] = []
-    for pname in plugins:
-        cls = manager.get_plugin(pname)
+    for pname in names:
+        cls = plugins[pname]
         cls_name = cls.__name__
         imports.append(f"from {cls.__module__} import {cls_name}")
         overloads_get.append(
@@ -336,18 +336,13 @@ def gen_manager_pyi(manager: Type[PluginManager]) -> None:
 
 def main() -> None:
     logger.header("gal3d plugin stub generator")
-    PluginManagerRegistry.all_managers()
-    mgrs = [
-        mgr
-        for _, mgr in PluginManagerRegistry._managers.items()
-        if mgr is not PluginManager
-    ]
+    mgrs = PluginManagerRegistry.all_managers()
     if not mgrs:
         logger.warning("No plugin managers registered.")
         return
     logger.step(f"{len(mgrs)} plugin manager(s) to process")
-    for mgr in mgrs:
-        gen_manager_pyi(mgr)
+    for name in sorted(mgrs):
+        gen_manager_pyi(mgrs[name])
     logger.summary(f"All {len(mgrs)} manager stub(s) patched")
 
 if __name__ == "__main__":

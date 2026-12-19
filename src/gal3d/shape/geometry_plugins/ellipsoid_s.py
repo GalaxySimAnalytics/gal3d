@@ -103,7 +103,9 @@ class Ellipsoid_S(GeometryBase):
         Returns
         -------
         tuple
-            The computed Jacobian values at the given positions.
+            Derivatives with respect to a, b, c, sa, sb, sc, x, y, z in that order.
+            At zero coordinates, the spatial derivative is NaN for exponents
+            at or below 0.5. The axis and exponent derivatives there are zero.
         """
         pos = self.to_3d_array(pos)
         return f_shaped_ellipsoid_jacobian(self["a"], self["b"], self["c"], self["sa"], self["sb"], self["sc"], pos)
@@ -359,7 +361,7 @@ class Ellipsoid_S(GeometryBase):
         Returns
         -------
         tuple
-            The computed Jacobian values at the given positions.
+            The same axis, exponent and position derivatives as ``jacobian``.
         """
         return f_shaped_ellipsoid_jacobian(float(a), float(b), float(c), float(sa), float(sb), float(sc), pos)
 

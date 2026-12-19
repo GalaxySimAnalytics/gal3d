@@ -29,6 +29,25 @@ void f_shaped_ellipsoid_cpp(
 }
 
 
+// Differentiate |x/a|^(2s) for a positive axis and exponent.
+static void shaped_axis_derivatives(double x, double a, double s, double inv_a2,
+                                    double* da, double* ds, double* dx)
+{
+    if (x == 0.0) {
+        *da = 0.0;
+        *ds = 0.0;
+        // The two one-sided slopes disagree or diverge at and below s = 1/2.
+        *dx = s > 0.5 ? 0.0 : NAN;
+        return;
+    }
+    double h = x * x * inv_a2;
+    double log_h = log(h);
+    double value = exp(s * log_h);
+    *da = -2.0 * value * s / a;
+    *ds = value * log_h;
+    *dx = 2.0 * x * inv_a2 * s * value / h;
+}
+
 void f_shaped_ellipsoid_jacobian_cpp(
     double a, double b, double c, double Sa, double Sb, double Sc,
     const double* pos, int n,
@@ -45,34 +64,9 @@ void f_shaped_ellipsoid_jacobian_cpp(
     int i;
     #pragma omp parallel for schedule(static) num_threads(num_threads)
     for (i = 0; i < n; ++i) {
-        double x = pos[i*3+0];
-        double y = pos[i*3+1];
-        double z = pos[i*3+2];
-        double h1 = x * x * inv_a2;
-        double h2 = y * y * inv_b2;
-        double h3 = z * z * inv_c2;
-
-        double log_h1 = log(h1);
-        double log_h2 = log(h2);
-        double log_h3 = log(h3);
-
-        double h1_Sa = exp(Sa * log_h1);
-        double h2_Sb = exp(Sb * log_h2);
-        double h3_Sc = exp(Sc * log_h3);
-
-        da[i]  = -2.0 * h1_Sa * Sa / a;
-        db[i]  = -2.0 * h2_Sb * Sb / b;
-        dc[i]  = -2.0 * h3_Sc * Sc / c;
-
-        
-        dSa[i] = h1_Sa * log_h1;
-        dSb[i] = h2_Sb * log_h2;
-        dSc[i] = h3_Sc * log_h3;
-
-        
-        dx[i] = 2.0 * x * inv_a2 * Sa * h1_Sa / h1;
-        dy[i] = 2.0 * y * inv_b2 * Sb * h2_Sb / h2;
-        dz[i] = 2.0 * z * inv_c2 * Sc * h3_Sc / h3;
+        shaped_axis_derivatives(pos[i*3+0], a, Sa, inv_a2, &da[i], &dSa[i], &dx[i]);
+        shaped_axis_derivatives(pos[i*3+1], b, Sb, inv_b2, &db[i], &dSb[i], &dy[i]);
+        shaped_axis_derivatives(pos[i*3+2], c, Sc, inv_c2, &dc[i], &dSc[i], &dz[i]);
     }
 }
 

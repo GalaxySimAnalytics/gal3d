@@ -53,6 +53,20 @@ def test_fit_copies_are_independent(res_ellipsoid_s, _ellipsoid_s_copies, tng_ga
     assert "a" in second.structure.parameters
 
 
+def test_fitted_shells_measure_distances_from_the_world_center(res_ellipsoid_s):
+    result = res_ellipsoid_s
+    assert len(result) == 30
+    for i in range(len(result)):
+        model = result[i]
+        points = result.get("data", i)
+        relative = points - model.parameters["pos"]
+        expected = relative @ model.parameters["rot_matrix"].T
+        np.testing.assert_allclose(model.transform_pos(points), expected, atol=1e-12, rtol=0)
+        quick, radii = model.quick_f_ray_d(pos=points)
+        np.testing.assert_allclose(radii, np.linalg.norm(relative, axis=1), atol=1e-12, rtol=0)
+        np.testing.assert_allclose(quick, model.f_ray_d(points), atol=1e-12, rtol=0)
+
+
 class TestModelResultBehavior:
     def test_result_attributes(self, res_ellipsoid_s: ModelResult):
         """Test ModelResult attributes and basic access."""

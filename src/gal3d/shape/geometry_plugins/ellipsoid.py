@@ -109,7 +109,8 @@ class Ellipsoid(GeometryBase):
         Returns
         -------
         tuple
-            The Jacobian matrix of the ellipsoid function at the given positions.
+            Derivatives with respect to a, b, c, x, y, z in that order.
+            Apply the chain rule to obtain derivatives of the fitted ellipticities.
         """
         pos = self.to_3d_array(pos)
         return f_ellipsoid_jacobian(self["a"], self["b"], self["c"], pos)

@@ -49,9 +49,14 @@ Started at ef60da8 on an isolated worktree. Windows x64, CPython 3.12.16, NumPy 
 ## Scientific questions from review
 
 - Derived errors for arbitrary constrained ellipticities lack an agreed uncertainty model. The value formulas now recognize constrained axes. Avoid assigning zero variance to a parameter that depends on another fitted quantity.
-- ShiftEuler inherits EulerShift quick methods despite a different transform order. The rotation Jacobians also differ from finite differences on sample inputs. Preserve the published conventions until reference expectations and allowed numerical changes are agreed.
 - Explicit center seeds lose rejected axes across shells. The fit currently mutates the supplied dictionary. Decide whether an isolated copy should retain this filtering across the sequence.
 - A projected line grid computes model sight lines relative to the center while reporting the supplied world bounds. Retain this convention for asymmetric viewports pending a coordinate-frame decision.
+
+## ShiftEuler and Jacobian follow-up
+
+The world-center decision is recorded in [decision 8](decisions.md#8-use-world-centers-for-shifteuler). Independent forward, inverse, derivative, synthetic fit and 30-shell checks now cover both ordinary and fast evaluation. Derivative tests include all 24 three-axis sequences, singular poses, non-principal angles and the shaped ellipsoid's coordinate planes.
+
+Historical fits require an [explicit choice of center frame](shift-euler.md). Migration tests cover source immutability, missing columns, constraints, conflicting templates, repeated selection, mixed conventions and a second conversion attempt. Remaining scientific questions above are independent of this correction.
 
 ## Integration checkpoint
 

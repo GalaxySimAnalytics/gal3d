@@ -170,3 +170,97 @@ def test_rotation_class_sequence_controls_matrix_conversion(plugin, monkeypatch)
     angles = [0.2, -0.1, 0.3]
     matrix = EulerAngles.from_euler("xyz", angles).as_matrix()
     np.testing.assert_allclose(plugin.mat_to_angle(matrix), angles)
+
+
+@pytest.mark.parametrize("plugin", [ShiftEuler, EulerShift])
+@pytest.mark.parametrize("scale", [1.0, 1e-8])
+def test_translation_frame_and_cross_inverse(plugin, scale):
+    # A quarter turn maps the world x-axis to the local y-axis.
+    center = scale * np.array([0.1, 0.0, 0.0])
+    values = (*center, np.pi / 2, 0.0, 0.0)
+    coord = plugin(*values)
+    points = np.array([center, [2.0, 1.0, 0.5]])
+    rotated = points[:, [1, 0, 2]] * [-1, 1, 1]
+    expected = rotated - ([0.0, center[0], 0.0] if plugin is ShiftEuler else center)
+    normal = coord(points)
+    quick = plugin.quick_call(*values, points)
+    for actual in (normal, quick):
+        np.testing.assert_allclose(actual, expected, atol=1e-14, rtol=0)
+    np.testing.assert_allclose(coord.inverse(quick), points, atol=1e-14, rtol=0)
+    np.testing.assert_allclose(plugin.quick_inverse(*values, normal), points, atol=1e-14, rtol=0)
+
+
+@pytest.mark.parametrize("plugin", [RotateOnly, EulerShift, ShiftEuler])
+def test_sequence_and_mutated_angles_govern_all_rotation_views(plugin):
+    angles = [0.3, -0.2, 0.5]
+    shift = [] if plugin is RotateOnly else [0.0, 0.0, 0.0]
+    coord = plugin(*shift, *angles, seq="xyz")
+    for alpha in (0.3, 0.8):
+        coord.parameters["ang1"] = angles[0] = alpha
+        expected = EulerAngles.from_euler("xyz", angles).as_matrix()
+        np.testing.assert_allclose(coord.parameters["rot_matrix"], expected, atol=1e-14)
+        np.testing.assert_allclose(coord(np.eye(3)), expected.T, atol=1e-14)
+        np.testing.assert_allclose(coord.inverse(expected.T), np.eye(3), atol=1e-14)
+        np.testing.assert_allclose(
+            plugin.quick_inverse(*shift, *angles, expected.T.copy(), seq="xyz"), np.eye(3), atol=1e-14
+        )
+        for i, axis in [(0, "x"), (2, "z")]:
+            assert coord.parameters[f"{axis}_axis_angle"] == pytest.approx(np.arccos(abs(expected[i, i])))
+
+
+def test_shift_euler_subtracts_large_world_center_before_rotating():
+    center = np.array([1e12, -2e12, 3e12])
+    values = (*center, 0.41, -0.32, 0.27)
+    offset = np.array([[0.125, 0.25, -0.5]])
+    local = ShiftEuler.quick_call(*values, center + offset)
+    np.testing.assert_allclose(local, RotateOnly(*values[3:])(offset), rtol=0, atol=1e-14)
+
+
+@pytest.mark.parametrize("plugin", [RotateOnly, EulerShift, ShiftEuler])
+def test_class_sequence_applies_to_parameter_sets_and_can_be_overridden(plugin, monkeypatch):
+    from gal3d.shape import StructureCore
+
+    monkeypatch.setattr(plugin, "EulerSeq", "xyz")
+    shape = StructureCore(plugin, "Ellipsoid")
+    angles = [0.41, 0.32, 0.27]
+    shape.parameters.set_value(**dict(zip(RotateOnly.PN, angles, strict=True)))
+    np.testing.assert_allclose(shape.parameters["rot_matrix"].T, shape.transform_pos(np.eye(3)))
+    shift = [] if plugin is RotateOnly else [0.0, 0.0, 0.0]
+    coord = plugin(*shift, *angles, seq="zyx")
+    np.testing.assert_allclose(coord(np.eye(3)), EulerAngles.from_euler("zyx", angles).as_matrix().T)
+
+
+def test_custom_rotation_plugin_inherits_derived_values(monkeypatch):
+    from gal3d.shape.coordinate import Coordinate
+
+    monkeypatch.setattr(Coordinate, "_plugins", Coordinate.all_plugins())
+
+    class CustomRotation(RotateOnly):
+        EulerSeq = "xyz"
+
+    values = (0.3, -0.2, 0.5)
+    coord = CustomRotation(*values)
+    expected = EulerAngles.from_euler("xyz", values).as_matrix()
+    np.testing.assert_allclose(coord(np.eye(3)), expected.T)
+    np.testing.assert_allclose(coord.parameters["rot_matrix"], expected)
+    np.testing.assert_allclose(coord.jacobian(np.eye(3)), CustomRotation.quick_jacobian(*values, np.eye(3)))
+
+
+@pytest.mark.parametrize("plugin", [EulerShift, ShiftEuler])
+def test_estimate_maps_median_to_origin_in_the_declared_frame(plugin, monkeypatch):
+    angles = {"ang1": 0.4, "ang2": -0.2, "ang3": 0.3}
+    monkeypatch.setattr(plugin, "_estimate_angles", classmethod(lambda cls, pos: angles))
+    center = np.array([0.11, -0.07, 0.08])
+    points = center + np.vstack([np.eye(3), -np.eye(3)])
+    estimate = plugin(**plugin.estimate_parameters(points))
+    np.testing.assert_allclose(estimate(center), np.zeros((1, 3)), atol=1e-14)
+
+
+@pytest.mark.parametrize("plugin", [RotateOnly, EulerShift, ShiftEuler])
+def test_instance_jacobian_is_independent_of_legacy_fast_override(plugin, monkeypatch):
+    points = np.eye(3)
+    values = [0.01] * len(plugin.PN)
+    obj = plugin(*values)
+    expected = obj.jacobian(points)
+    monkeypatch.setattr(plugin, "quick_jacobian", staticmethod(lambda *args: ()))
+    np.testing.assert_allclose(obj.jacobian(points), expected)

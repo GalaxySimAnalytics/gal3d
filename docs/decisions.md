@@ -51,3 +51,9 @@ Mypy gives a sibling stub precedence over a Python implementation. Run the imple
 Keep the different SPH, histogram and line-integration algorithms. The shared image contract fixes the relationship between array axes, grid edges and normalization. Cache entries can be reused only for standard calls with identical complete ranges, binning and rotation layout. Plugin-specific options can contain mutable objects, so bypass the cache for those calls.
 
 Reject missing KDTree neighbors and malformed particle layouts before passing indices to native kernels. A smoothing-length lookup retains SciPy's infinity for absent neighbors. Treating those neighbors as zero mass would impose a new scientific convention. Share the thread-count reader in Cython and leave platform flags and native precision choices intact.
+
+## 8. Use world centers for ShiftEuler
+
+The public equation, inverse and world-space center bounds determine the convention. Subtract the center before rotation, even in the fast path, so large absolute coordinates retain small local offsets. Both paths share the same frame decision and use the original input angles for derivatives. Keep `EulerShift` available for translation in the rotated frame.
+
+The old quick formula described a different surface for the same numbers. A file can contain manually authored centers or output from the old solver. No automatic conversion is justified. New results carry a versioned convention. An explicit [migration](shift-euler.md) can preserve either historical interpretation and never edits the source. Refit when the original component bounds or uncertainties matter.

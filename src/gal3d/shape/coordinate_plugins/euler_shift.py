@@ -1,8 +1,11 @@
+from collections.abc import Callable
+from functools import partial
 from typing import Any
 
 import numpy as np
 
 from gal3d.shape.coordinate import CoordinateBase
+from gal3d.shape.with_parameter import WithParameter
 from gal3d.util.array_operate import Rotate, RotateAndShift, Shift
 
 from ._rotation_eular_util import EulerAngles
@@ -10,19 +13,11 @@ from ._rotation_eular_util import EulerAngles
 __all__ = ["EulerShift", "ShiftEuler", "ShiftOnly", "RotateOnly"]
 
 
-def _shift_jacobian(n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return one independent, writable derivative per translation parameter."""
-    dx = np.array([-np.ones(n), np.zeros(n), np.zeros(n)])
-    dy = np.array([np.zeros(n), -np.ones(n), np.zeros(n)])
-    dz = np.array([np.zeros(n), np.zeros(n), -np.ones(n)])
-    return dx.T, dy.T, dz.T
-
-
-def _euler_shift_jacobian(
-    pos: np.ndarray, center: np.ndarray, rotation: EulerAngles, seq: str
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    angles = rotation.jacobian_euler(pos=Shift(pos, -center), seq=seq)
-    return (*_shift_jacobian(len(pos)), *angles)
+def _shift_jacobian(n: int, matrix: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Each input center component contributes a column of -I or -R."""
+    basis = np.eye(3) if matrix is None else matrix
+    dx, dy, dz = (-np.broadcast_to(column, (n, 3)) for column in basis.T)
+    return dx, dy, dz
 
 
 class ShiftOnly(CoordinateBase):
@@ -96,10 +91,45 @@ class ShiftOnly(CoordinateBase):
         return r"\mathbf{c}=\begin{bmatrix}x_c&y_c&z_c\end{bmatrix}"
 
 
-class _EulerRotation:
+_DEFAULT_SEQ = "zyx"
+
+
+def _sequence_functions(seq: str) -> dict[str, Callable]:
+    return {f.__name__: partial(f, seq=seq) for f in (rot_matrix, x_axis_angle_err, z_axis_angle_err)}
+
+
+class _EulerRotation(WithParameter):
     """Euler convention shared by rotation-only and translated coordinates."""
 
-    EulerSeq = "zyx"
+    EulerSeq = _DEFAULT_SEQ
+
+    @classmethod
+    def derived_param_funcs(cls) -> dict[str, Callable]:
+        # Coordinate subclasses inherit the rotation views used by their evaluators.
+        funcs: dict[str, Callable] = {}
+        for base in reversed(cls.__mro__):
+            if issubclass(base, WithParameter):
+                funcs.update(cls._derived_registry.get(base, {}))
+        if cls.EulerSeq != _DEFAULT_SEQ:
+            funcs.update(_sequence_functions(cls.EulerSeq))
+        return funcs
+
+    def _set_sequence(self, seq: str) -> None:
+        if seq != _DEFAULT_SEQ:
+            # Validate the sequence at construction, even before the first evaluation.
+            EulerAngles.from_euler(seq, angle(self.parameters))
+        if seq != self.EulerSeq:
+            self.parameters.add_derived(_sequence_functions(seq))
+        self._seq = seq
+
+    def _rotation_latex(self) -> str:
+        factors = [
+            rf"R_{{{axis.lower()}}}({theta})"
+            for axis, theta in zip(self._seq, (r"\alpha", r"\beta", r"\gamma"), strict=True)
+        ]
+        if self._seq.islower():
+            factors.reverse()
+        return rf"\ R_{{{self._seq}}}(\alpha,\beta,\gamma)=" + r"\,".join(factors)
 
     @classmethod
     def mat_to_angle(cls, mat: np.ndarray) -> np.ndarray:
@@ -123,6 +153,10 @@ class _EulerRotation:
         """Use the principal axes, falling back to zero for an invalid rotation."""
         try:
             _, _, axes = np.linalg.svd(pos, full_matrices=False)
+            # Singular vectors are unoriented. Choose a right-handed frame
+            # without changing the principal axes of the ellipsoid.
+            if axes.shape == (3, 3) and np.linalg.det(axes) < 0:
+                axes[-1] *= -1
             angles = cls.mat_to_angle(axes)
         except ValueError:
             return {"ang1": 0.0, "ang2": 0.0, "ang3": 0.0}
@@ -136,16 +170,15 @@ class RotateOnly(_EulerRotation, CoordinateBase):
 
     def __init__(self, ang1: float, ang2: float, ang3: float, **kwargs: Any):
         super().__init__(ang1=ang1, ang2=ang2, ang3=ang3)
-        self._seq = kwargs.get("seq", RotateOnly.EulerSeq)
-        self._rotation = EulerAngles.from_euler(seq=self._seq, angles=[ang1, ang2, ang3])
+        self._set_sequence(kwargs.get("seq", self.EulerSeq))
 
     def __call__(self, pos: np.ndarray) -> np.ndarray:
         pos = self.to_3d_array(pos)
-        return Rotate(pos, self._rotation.as_matrix())
+        return Rotate(pos, self["rot_matrix"])
 
     def inverse(self, pos: np.ndarray) -> np.ndarray:
         pos = self.to_3d_array(pos)
-        return Rotate(pos, self._rotation.as_matrix().T)
+        return Rotate(pos, self["rot_matrix"].T)
 
     @classmethod
     def default_parameters(cls):
@@ -155,22 +188,24 @@ class RotateOnly(_EulerRotation, CoordinateBase):
         return cls.create_parameters(ang1=0.0, ang2=0.0, ang3=0.0)
 
     def jacobian(self, pos: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        return self._rotation.jacobian_euler(pos=pos, seq=self._seq)
+        rotation = EulerAngles.from_euler(self._seq, self["angle"])
+        return rotation.jacobian_euler(pos, self._seq)
 
-    @staticmethod
-    def quick_call(ang1, ang2, ang3, pos):
-        rot_matrix = EulerAngles.from_euler(seq=RotateOnly.EulerSeq, angles=[ang1, ang2, ang3]).as_matrix()
-        return Rotate(pos, rot_matrix)
+    @classmethod
+    def quick_call(cls, ang1, ang2, ang3, pos, *, seq=None):
+        rotation = EulerAngles.from_euler(cls.EulerSeq if seq is None else seq, [ang1, ang2, ang3])
+        return Rotate(pos, rotation.as_matrix())
 
-    @staticmethod
-    def quick_inverse(ang1, ang2, ang3, pos):
-        matrix = EulerAngles.from_euler(seq=RotateOnly.EulerSeq, angles=[ang1, ang2, ang3]).as_matrix()
-        return Rotate(pos, matrix.T)
+    @classmethod
+    def quick_inverse(cls, ang1, ang2, ang3, pos, *, seq=None):
+        rotation = EulerAngles.from_euler(cls.EulerSeq if seq is None else seq, [ang1, ang2, ang3])
+        return Rotate(pos, rotation.as_matrix().T)
 
-    @staticmethod
-    def quick_jacobian(ang1, ang2, ang3, pos):
-        rotation = EulerAngles.from_euler(seq=RotateOnly.EulerSeq, angles=[ang1, ang2, ang3])
-        return rotation.jacobian_euler(pos=pos, seq=RotateOnly.EulerSeq)
+    @classmethod
+    def quick_jacobian(cls, ang1, ang2, ang3, pos, *, seq=None):
+        seq = cls.EulerSeq if seq is None else seq
+        rotation = EulerAngles.from_euler(seq, [ang1, ang2, ang3])
+        return rotation.jacobian_euler(pos=pos, seq=seq)
 
     @classmethod
     def estimate_parameters(cls, pos: np.ndarray) -> dict:
@@ -200,15 +235,13 @@ class RotateOnly(_EulerRotation, CoordinateBase):
 
     @property
     def _latex_other(self) -> str:
-        # Define R_seq composition explicitly, matching the seq string order
-        # so angles map as (ang1, ang2, ang3) -> (axis seq[0], seq[1], seq[2])
-        return (
-            rf"\ R_{{{self._seq}}}(\alpha,\beta,\gamma)"
-            rf"=R_{{{self._seq[0]}}}(\alpha)\,R_{{{self._seq[1]}}}(\beta)\,R_{{{self._seq[2]}}}(\gamma)"
-        )
+        return self._rotation_latex()
 
 
 class EulerShift(_EulerRotation, CoordinateBase):
+    """Rotate first, then subtract a translation in the rotated frame."""
+
+    _world_center = False
     PN = ShiftOnly.PN + RotateOnly.PN
     LB = ShiftOnly.LB | RotateOnly.LB
     UB = ShiftOnly.UB | RotateOnly.UB
@@ -229,8 +262,7 @@ class EulerShift(_EulerRotation, CoordinateBase):
         """
         super().__init__(x=x, y=y, z=z, ang1=ang1, ang2=ang2, ang3=ang3)
 
-        self._seq = kwargs.get("seq", EulerShift.EulerSeq)
-        self._rotation = EulerAngles.from_euler(seq=self._seq, angles=[ang1, ang2, ang3])
+        self._set_sequence(kwargs.get("seq", self.EulerSeq))
 
     @classmethod
     def default_parameters(cls):
@@ -256,43 +288,29 @@ class EulerShift(_EulerRotation, CoordinateBase):
             A tuple of six arrays representing the Jacobian matrices for the transformed positions
             with respect to the translation and rotation parameters.
         """
-        return _euler_shift_jacobian(pos, self["pos"], self._rotation, self._seq)
+        rotation = EulerAngles.from_euler(self._seq, self["angle"])
+        return self._jacobian(pos, self["pos"], rotation, self._seq)
 
     def __call__(self, pos: np.ndarray) -> np.ndarray:
-        """
-        Transform the given positions using the current translation and rotation parameters.
-
-        Parameters
-        ----------
-        pos : numpy.ndarray
-            An Nx3 array representing the positions [x, y, z] to be transformed.
-
-        Returns
-        -------
-        numpy.ndarray
-            The transformed positions.
-        """
-        pos = self.to_3d_array(pos)
-        if np.allclose(self["pos"], 0):
-            return Rotate(pos, self._rotation.as_matrix())
-        return Shift(Rotate(pos, self._rotation.as_matrix()), self["pos"])
+        """Map world positions to local coordinates."""
+        return self._forward(self.to_3d_array(pos), self["rot_matrix"], self["pos"])
 
     def inverse(self, pos: np.ndarray) -> np.ndarray:
-        """
-        Inverse transform the given positions using the current translation and rotation parameters.
+        """Map local positions back to world coordinates."""
+        return self._inverse(self.to_3d_array(pos), self["rot_matrix"], self["pos"])
 
-        Parameters
-        ----------
-        pos : numpy.ndarray
-            An Nx3 array representing the positions [x, y, z] to be inverse transformed.
+    @classmethod
+    def _forward(cls, pos: np.ndarray, matrix: np.ndarray, center: np.ndarray) -> np.ndarray:
+        if cls._world_center:
+            # Subtract first to retain small offsets from a large world origin.
+            return Rotate(Shift(pos, center), matrix)
+        return RotateAndShift(pos, matrix, center)
 
-        Returns
-        -------
-        numpy.ndarray
-            The inverse transformed positions.
-        """
-        pos = self.to_3d_array(pos)
-        return Rotate(Shift(pos.copy(), -self["pos"]), self._rotation.as_matrix().T)
+    @classmethod
+    def _inverse(cls, pos: np.ndarray, matrix: np.ndarray, center: np.ndarray) -> np.ndarray:
+        if cls._world_center:
+            return Shift(Rotate(pos, matrix.T), -center)
+        return Rotate(Shift(pos, -center), matrix.T)
 
     @classmethod
     def estimate_parameters(cls, pos: np.ndarray) -> dict:
@@ -310,68 +328,74 @@ class EulerShift(_EulerRotation, CoordinateBase):
             A dictionary containing the estimated parameters.
         """
         pos = cls.to_3d_array(pos)
-        # Compute the centroid of the positions
         centroid = np.median(pos, axis=0)
+        angles = cls._estimate_angles(pos - centroid)
+        if not cls._world_center:
+            centroid = EulerAngles.from_euler(cls.EulerSeq, angle(angles)).apply(centroid)
         center = {"x": centroid[0], "y": centroid[1], "z": centroid[2]}
-        return center | cls._estimate_angles(pos - centroid)
+        return center | angles
 
-    @staticmethod
-    def quick_call(x: float, y: float, z: float, ang1: float, ang2: float, ang3: float, pos: np.ndarray) -> np.ndarray:
-        """
-        Quickly transform the given positions using the specified translation and rotation parameters.
-
-        Parameters
-        ----------
-        x, y, z : float
-            The center position coordinates.
-        ang1, ang2, ang3 : float
-            The Euler angles for rotation, in units of pi.
-        pos : numpy.ndarray
-            An Nx3 array representing the positions [x, y, z] to be transformed.
-
-        Returns
-        -------
-        numpy.ndarray
-            The transformed positions.
-        """
-        pc = np.asarray([x, y, z], dtype=np.float64)
-
-        rot_matrix = EulerAngles.from_euler(seq=EulerShift.EulerSeq, angles=[ang1, ang2, ang3]).as_matrix()
-        return RotateAndShift(pos, rot_matrix, pc)
-
-    @staticmethod
-    def quick_inverse(
-        x: float, y: float, z: float, ang1: float, ang2: float, ang3: float, pos: np.ndarray
+    @classmethod
+    def quick_call(
+        cls,
+        x: float,
+        y: float,
+        z: float,
+        ang1: float,
+        ang2: float,
+        ang3: float,
+        pos: np.ndarray,
+        *,
+        seq: str | None = None,
     ) -> np.ndarray:
-        """
-        Quickly inverse transform the given positions using the specified translation and rotation parameters.
+        """Apply the class's forward transform using angles in radians."""
+        rotation = EulerAngles.from_euler(cls.EulerSeq if seq is None else seq, [ang1, ang2, ang3])
+        return cls._forward(pos, rotation.as_matrix(), np.array([x, y, z], dtype=float))
 
-        Parameters
-        ----------
-        x, y, z : float
-            The center position coordinates.
-        ang1, ang2, ang3 : float
-            The Euler angles for rotation, in units of pi.
-        pos : numpy.ndarray
-            An Nx3 array representing the positions [x, y, z] to be inverse transformed.
+    @classmethod
+    def quick_inverse(
+        cls,
+        x: float,
+        y: float,
+        z: float,
+        ang1: float,
+        ang2: float,
+        ang3: float,
+        pos: np.ndarray,
+        *,
+        seq: str | None = None,
+    ) -> np.ndarray:
+        """Apply the class's inverse transform using angles in radians."""
+        rotation = EulerAngles.from_euler(cls.EulerSeq if seq is None else seq, [ang1, ang2, ang3])
+        return cls._inverse(pos, rotation.as_matrix(), np.array([x, y, z], dtype=float))
 
-        Returns
-        -------
-        numpy.ndarray
-            The inverse transformed positions.
-        """
-        pc: np.ndarray = np.asarray([x, y, z], dtype=np.float64)
-        matrix = EulerAngles.from_euler(seq=EulerShift.EulerSeq, angles=[ang1, ang2, ang3]).as_matrix()
-        return Rotate(Shift(pos.copy(), -pc), matrix.T)
-
-    @staticmethod
+    @classmethod
     def quick_jacobian(
-        x: float, y: float, z: float, ang1: float, ang2: float, ang3: float, pos: np.ndarray
+        cls,
+        x: float,
+        y: float,
+        z: float,
+        ang1: float,
+        ang2: float,
+        ang3: float,
+        pos: np.ndarray,
+        *,
+        seq: str | None = None,
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-        pc: np.ndarray = np.asarray([x, y, z], dtype=np.float64)
+        seq = cls.EulerSeq if seq is None else seq
+        rotation = EulerAngles.from_euler(seq, [ang1, ang2, ang3])
+        return cls._jacobian(pos, np.array([x, y, z], dtype=float), rotation, seq)
 
-        rotation = EulerAngles.from_euler(seq=EulerShift.EulerSeq, angles=[ang1, ang2, ang3])
-        return _euler_shift_jacobian(pos, pc, rotation, EulerShift.EulerSeq)
+    @classmethod
+    def _jacobian(
+        cls, pos: np.ndarray, center: np.ndarray, rotation: EulerAngles, seq: str
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        if cls._world_center:
+            pos = Shift(pos, center)
+            translation = _shift_jacobian(len(pos), rotation.as_matrix())
+        else:
+            translation = _shift_jacobian(len(pos))
+        return (*translation, *rotation.jacobian_euler(pos, seq))
 
     @classmethod
     def PNlatex(cls):
@@ -388,54 +412,13 @@ class EulerShift(_EulerRotation, CoordinateBase):
 
     @property
     def _latex_other(self) -> str:
-        return (
-            r"\ \mathbf{c}=\begin{bmatrix}x_c&y_c&z_c\end{bmatrix},\ "
-            rf"\ R_{{{self._seq}}}(\alpha,\beta,\gamma)"
-            rf"=R_{{{self._seq[0]}}}(\alpha)\,R_{{{self._seq[1]}}}(\beta)\,R_{{{self._seq[2]}}}(\gamma)"
-        )
+        return r"\ \mathbf{c}=\begin{bmatrix}x_c&y_c&z_c\end{bmatrix},\ " + self._rotation_latex()
 
 
 class ShiftEuler(EulerShift):
-    """
-    Similar to EulerShift, but applies a shift to the positions before rotation.
-    may be useful for iterative optimization.
-    """
+    """Subtract the world center (x, y, z), then rotate into the local frame."""
 
-    def __call__(self, pos: np.ndarray) -> np.ndarray:
-        """
-        Transform the given positions using the current translation and rotation parameters.
-
-        Parameters
-        ----------
-        pos : numpy.ndarray
-            An Nx3 array representing the positions [x, y, z] to be transformed.
-
-        Returns
-        -------
-        numpy.ndarray
-            The transformed positions.
-        """
-        pos = self.to_3d_array(pos)
-        if np.allclose(self["pos"], 0):
-            return Rotate(pos, self._rotation.as_matrix())
-        return Rotate(Shift(pos, self["pos"]), self._rotation.as_matrix())
-
-    def inverse(self, pos: np.ndarray) -> np.ndarray:
-        """
-        Inverse transform the given positions using the current translation and rotation parameters.
-
-        Parameters
-        ----------
-        pos : numpy.ndarray
-            An Nx3 array representing the positions [x, y, z] to be inverse transformed.
-
-        Returns
-        -------
-        numpy.ndarray
-            The inverse transformed positions.
-        """
-        pos = self.to_3d_array(pos)
-        return Shift(Rotate(pos, self._rotation.as_matrix().T), -self["pos"])
+    _world_center = True
 
     @property
     def _latex_equation(self) -> str:
@@ -448,23 +431,20 @@ class ShiftEuler(EulerShift):
 
 @ShiftOnly.derived
 @EulerShift.derived
-@ShiftEuler.derived
 def pos(params):
     return np.array([params["x"], params["y"], params["z"]])
 
 
 @RotateOnly.derived
 @EulerShift.derived
-@ShiftEuler.derived
 def angle(params):
     return np.array([params["ang1"], params["ang2"], params["ang3"]])
 
 
 @RotateOnly.derived
 @EulerShift.derived
-@ShiftEuler.derived
-def rot_matrix(params):
-    return EulerAngles.from_euler(seq=EulerShift.EulerSeq, angles=angle(params)).as_matrix()
+def rot_matrix(params, *, seq=_DEFAULT_SEQ):
+    return EulerAngles.from_euler(seq=seq, angles=angle(params)).as_matrix()
 
 
 def _axis_angle(matrix: np.ndarray, axis: int) -> float:
@@ -474,13 +454,13 @@ def _axis_angle(matrix: np.ndarray, axis: int) -> float:
     return min(theta, np.pi - theta)
 
 
-def _axis_angle_error(params: Any, axis: int) -> float:
+def _axis_angle_error(params: Any, axis: int, seq: str) -> float:
     """Propagate independent errors through the fold, including near pi/2."""
     angles = np.asarray(angle(params), dtype=float)
     sigma = np.array([params["ang1"].err, params["ang2"].err, params["ang3"].err], dtype=float)
 
     def folded(values: np.ndarray) -> float:
-        matrix = EulerAngles.from_euler(seq=EulerShift.EulerSeq, angles=values).as_matrix()
+        matrix = EulerAngles.from_euler(seq=seq, angles=values).as_matrix()
         return _axis_angle(matrix, axis)
 
     eps = 1e-7
@@ -493,31 +473,27 @@ def _axis_angle_error(params: Any, axis: int) -> float:
 
 @RotateOnly.derived
 @EulerShift.derived
-@ShiftEuler.derived
 def x_axis_angle(params):
     """Angle between rotated x-axis and original x-axis (radians)."""
-    return _axis_angle(rot_matrix(params), 0)
+    return _axis_angle(params["rot_matrix"], 0)
 
 
 @RotateOnly.derived
 @EulerShift.derived
-@ShiftEuler.derived
 def z_axis_angle(params):
     """Angle between rotated z-axis and original z-axis (radians)."""
-    return _axis_angle(rot_matrix(params), 2)
+    return _axis_angle(params["rot_matrix"], 2)
 
 
 @RotateOnly.derived
 @EulerShift.derived
-@ShiftEuler.derived
-def x_axis_angle_err(params):
+def x_axis_angle_err(params, *, seq=_DEFAULT_SEQ):
     """Uncertainty of the folded x-axis angle."""
-    return _axis_angle_error(params, 0)
+    return _axis_angle_error(params, 0, seq)
 
 
 @RotateOnly.derived
 @EulerShift.derived
-@ShiftEuler.derived
-def z_axis_angle_err(params):
+def z_axis_angle_err(params, *, seq=_DEFAULT_SEQ):
     """Uncertainty of the folded z-axis angle."""
-    return _axis_angle_error(params, 2)
+    return _axis_angle_error(params, 2, seq)

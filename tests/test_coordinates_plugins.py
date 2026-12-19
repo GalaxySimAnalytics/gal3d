@@ -214,3 +214,33 @@ def test_shift_euler_subtracts_large_world_center_before_rotating():
     offset = np.array([[0.125, 0.25, -0.5]])
     local = ShiftEuler.quick_call(*values, center + offset)
     np.testing.assert_allclose(local, RotateOnly(*values[3:])(offset), rtol=0, atol=1e-14)
+
+
+@pytest.mark.parametrize("plugin", [RotateOnly, EulerShift, ShiftEuler])
+def test_class_sequence_applies_to_parameter_sets_and_can_be_overridden(plugin, monkeypatch):
+    from gal3d.shape import StructureCore
+
+    monkeypatch.setattr(plugin, "EulerSeq", "xyz")
+    shape = StructureCore(plugin, "Ellipsoid")
+    angles = [0.41, 0.32, 0.27]
+    shape.parameters.set_value(**dict(zip(RotateOnly.PN, angles, strict=True)))
+    np.testing.assert_allclose(shape.parameters["rot_matrix"].T, shape.transform_pos(np.eye(3)))
+    shift = [] if plugin is RotateOnly else [0.0, 0.0, 0.0]
+    coord = plugin(*shift, *angles, seq="zyx")
+    np.testing.assert_allclose(coord(np.eye(3)), EulerAngles.from_euler("zyx", angles).as_matrix().T)
+
+
+def test_custom_rotation_plugin_inherits_derived_values(monkeypatch):
+    from gal3d.shape.coordinate import Coordinate
+
+    monkeypatch.setattr(Coordinate, "_plugins", Coordinate.all_plugins())
+
+    class CustomRotation(RotateOnly):
+        EulerSeq = "xyz"
+
+    values = (0.3, -0.2, 0.5)
+    coord = CustomRotation(*values)
+    expected = EulerAngles.from_euler("xyz", values).as_matrix()
+    np.testing.assert_allclose(coord(np.eye(3)), expected.T)
+    np.testing.assert_allclose(coord.parameters["rot_matrix"], expected)
+    np.testing.assert_allclose(coord.jacobian(np.eye(3)), CustomRotation.quick_jacobian(*values, np.eye(3)))

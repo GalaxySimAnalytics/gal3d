@@ -1,9 +1,11 @@
+from collections.abc import Callable
 from functools import partial
 from typing import Any
 
 import numpy as np
 
 from gal3d.shape.coordinate import CoordinateBase
+from gal3d.shape.with_parameter import WithParameter
 from gal3d.util.array_operate import Rotate, RotateAndShift, Shift
 
 from ._rotation_eular_util import EulerAngles
@@ -92,22 +94,33 @@ class ShiftOnly(CoordinateBase):
 _DEFAULT_SEQ = "zyx"
 
 
-def _set_sequence(params, seq: str) -> str:
-    """Bind non-default rotation metadata to this parameter set, never to the plugin registry."""
-    if seq != _DEFAULT_SEQ:
-        # Validate the sequence at construction, even before the first evaluation.
-        EulerAngles.from_euler(seq, angle(params))
-        for func in (rot_matrix, x_axis_angle_err, z_axis_angle_err):
-            params.add_derived(func.__name__, partial(func, seq=seq))
-    return seq
+def _sequence_functions(seq: str) -> dict[str, Callable]:
+    return {f.__name__: partial(f, seq=seq) for f in (rot_matrix, x_axis_angle_err, z_axis_angle_err)}
 
 
-class _EulerRotation:
+class _EulerRotation(WithParameter):
     """Euler convention shared by rotation-only and translated coordinates."""
 
     EulerSeq = _DEFAULT_SEQ
 
-    _seq: str
+    @classmethod
+    def derived_param_funcs(cls) -> dict[str, Callable]:
+        # Coordinate subclasses inherit the rotation views used by their evaluators.
+        funcs: dict[str, Callable] = {}
+        for base in reversed(cls.__mro__):
+            if issubclass(base, WithParameter):
+                funcs.update(cls._derived_registry.get(base, {}))
+        if cls.EulerSeq != _DEFAULT_SEQ:
+            funcs.update(_sequence_functions(cls.EulerSeq))
+        return funcs
+
+    def _set_sequence(self, seq: str) -> None:
+        if seq != _DEFAULT_SEQ:
+            # Validate the sequence at construction, even before the first evaluation.
+            EulerAngles.from_euler(seq, angle(self.parameters))
+        if seq != self.EulerSeq:
+            self.parameters.add_derived(_sequence_functions(seq))
+        self._seq = seq
 
     def _rotation_latex(self) -> str:
         factors = [
@@ -153,7 +166,7 @@ class RotateOnly(_EulerRotation, CoordinateBase):
 
     def __init__(self, ang1: float, ang2: float, ang3: float, **kwargs: Any):
         super().__init__(ang1=ang1, ang2=ang2, ang3=ang3)
-        self._seq = _set_sequence(self.parameters, kwargs.get("seq", self.EulerSeq))
+        self._set_sequence(kwargs.get("seq", self.EulerSeq))
 
     def __call__(self, pos: np.ndarray) -> np.ndarray:
         pos = self.to_3d_array(pos)
@@ -171,7 +184,8 @@ class RotateOnly(_EulerRotation, CoordinateBase):
         return cls.create_parameters(ang1=0.0, ang2=0.0, ang3=0.0)
 
     def jacobian(self, pos: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        return self.quick_jacobian(*self["angle"], pos=pos, seq=self._seq)
+        a, b, c = self["angle"]
+        return self.quick_jacobian(a, b, c, pos, seq=self._seq)
 
     @classmethod
     def quick_call(cls, ang1, ang2, ang3, pos, *, seq=None):
@@ -244,7 +258,7 @@ class EulerShift(_EulerRotation, CoordinateBase):
         """
         super().__init__(x=x, y=y, z=z, ang1=ang1, ang2=ang2, ang3=ang3)
 
-        self._seq = _set_sequence(self.parameters, kwargs.get("seq", self.EulerSeq))
+        self._set_sequence(kwargs.get("seq", self.EulerSeq))
 
     @classmethod
     def default_parameters(cls):
@@ -270,7 +284,9 @@ class EulerShift(_EulerRotation, CoordinateBase):
             A tuple of six arrays representing the Jacobian matrices for the transformed positions
             with respect to the translation and rotation parameters.
         """
-        return self.quick_jacobian(*self["pos"], *self["angle"], pos=pos, seq=self._seq)
+        x, y, z = self["pos"]
+        a, b, c = self["angle"]
+        return self.quick_jacobian(x, y, z, a, b, c, pos, seq=self._seq)
 
     def __call__(self, pos: np.ndarray) -> np.ndarray:
         """Map world positions to local coordinates."""
@@ -404,21 +420,18 @@ class ShiftEuler(EulerShift):
 
 @ShiftOnly.derived
 @EulerShift.derived
-@ShiftEuler.derived
 def pos(params):
     return np.array([params["x"], params["y"], params["z"]])
 
 
 @RotateOnly.derived
 @EulerShift.derived
-@ShiftEuler.derived
 def angle(params):
     return np.array([params["ang1"], params["ang2"], params["ang3"]])
 
 
 @RotateOnly.derived
 @EulerShift.derived
-@ShiftEuler.derived
 def rot_matrix(params, *, seq=_DEFAULT_SEQ):
     return EulerAngles.from_euler(seq=seq, angles=angle(params)).as_matrix()
 
@@ -449,7 +462,6 @@ def _axis_angle_error(params: Any, axis: int, seq: str) -> float:
 
 @RotateOnly.derived
 @EulerShift.derived
-@ShiftEuler.derived
 def x_axis_angle(params):
     """Angle between rotated x-axis and original x-axis (radians)."""
     return _axis_angle(params["rot_matrix"], 0)
@@ -457,7 +469,6 @@ def x_axis_angle(params):
 
 @RotateOnly.derived
 @EulerShift.derived
-@ShiftEuler.derived
 def z_axis_angle(params):
     """Angle between rotated z-axis and original z-axis (radians)."""
     return _axis_angle(params["rot_matrix"], 2)
@@ -465,7 +476,6 @@ def z_axis_angle(params):
 
 @RotateOnly.derived
 @EulerShift.derived
-@ShiftEuler.derived
 def x_axis_angle_err(params, *, seq=_DEFAULT_SEQ):
     """Uncertainty of the folded x-axis angle."""
     return _axis_angle_error(params, 0, seq)
@@ -473,7 +483,6 @@ def x_axis_angle_err(params, *, seq=_DEFAULT_SEQ):
 
 @RotateOnly.derived
 @EulerShift.derived
-@ShiftEuler.derived
 def z_axis_angle_err(params, *, seq=_DEFAULT_SEQ):
     """Uncertainty of the folded z-axis angle."""
     return _axis_angle_error(params, 2, seq)

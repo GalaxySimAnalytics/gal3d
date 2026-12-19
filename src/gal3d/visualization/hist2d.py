@@ -73,7 +73,7 @@ def hist_2d(
         Values to average in bins (weighted by `weights`).
     density : bool, default True
         Normalize by bin area.
-    gridsize : (ny, nx), default (100, 100)
+    gridsize : (nx, ny), default (100, 100)
         Bin counts per axis. If `nbins` is given, overrides both to (nbins, nbins).
     nbins : int, optional
         Set both axes to the same number of bins.
@@ -130,7 +130,7 @@ def hist_2d(
         hist, ys, xs = _histogram_generator(weights)
 
     if density:
-        area = np.diff(xs).reshape(-1, 1) * np.diff(ys)
+        area = np.diff(ys)[:, None] * np.diff(xs)[None, :]
         hist = hist / area
 
     return ImageData(hist, bin_centers(xs), bin_centers(ys), x_range, y_range)

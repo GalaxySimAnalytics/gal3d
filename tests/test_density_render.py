@@ -53,3 +53,18 @@ def test_numerical_projection_imports_without_plotting():
         ],
         check=True,
     )
+
+
+def test_rectangular_histogram_density_conserves_weight():
+    image = hist_2d(
+        np.array([0.5, 2.5]),
+        np.array([1.5, 7.5]),
+        weights=np.array([2.0, 4.0]),
+        gridsize=(4, 3),
+        x_range=(0, 4),
+        y_range=(0, 9),
+    )
+    assert image.value.shape == (3, 4)
+    assert image.value[0, 0] == pytest.approx(2 / 3)
+    assert image.value[2, 2] == pytest.approx(4 / 3)
+    assert image.total_quantity == pytest.approx(6)

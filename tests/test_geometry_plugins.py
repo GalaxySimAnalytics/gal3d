@@ -191,3 +191,34 @@ def test_constraints_supply_axis_values_without_adding_free_dimensions(plugin):
     assert params["c"] == pytest.approx(1.44)
     assert params["eps_ac"] == pytest.approx(0.52)
     assert params["T"] == pytest.approx((9 - 1.8**2) / (9 - 1.44**2))
+
+
+@pytest.mark.parametrize("power", [0.2, 0.5, 0.75, 1.0, 1.2])
+def test_shaped_jacobian_at_coordinate_planes(power):
+    axes = np.array([2.0, 1.5, 1.0])
+    points = np.diag(axes)
+    geom = Ellipsoid_S(a=2.0, eps_ab=0.25, eps_bc=1 / 3, sa=power, sb=power, sc=power)
+    expected_space = np.full((3, 3), 0.0 if power > 0.5 else np.nan)
+    np.fill_diagonal(expected_space, 2 * power / axes)
+    for derivatives in (geom.jacobian(points), geom.quick_jacobian(*axes, power, power, power, points)):
+        np.testing.assert_allclose(derivatives[:3], -np.diag(2 * power / axes), atol=1e-14)
+        np.testing.assert_allclose(derivatives[3:6], np.zeros((3, 3)), atol=1e-14)
+        np.testing.assert_allclose(derivatives[6:], expected_space, atol=1e-14, equal_nan=True)
+
+
+@pytest.mark.parametrize("geometry", [Ellipsoid, Ellipsoid_S])
+def test_axis_jacobian_maps_to_fitted_ellipticities(geometry):
+    points = np.array([[1.2, 0.7, -0.4], [-0.2, 0.1, 0.3]])
+    powers = {"sa": 1.2, "sb": 0.85, "sc": 1.1} if geometry is Ellipsoid_S else {}
+    a, e, f = 3.0, 0.3, 0.4
+
+    def model(a, e, f):
+        return geometry(a=a, eps_ab=e, eps_bc=f, **powers)
+
+    da, db, dc = model(a, e, f).jacobian(points)[:3]
+    combined = db + (1 - f) * dc
+    mapped = (da + (1 - e) * combined, -a * combined, -a * (1 - e) * dc)
+    values = np.array([a, e, f])
+    for offset, derivative in zip(1e-5 * np.eye(3), mapped, strict=True):
+        numeric = (model(*(values + offset))(points) - model(*(values - offset))(points)) / 2e-5
+        np.testing.assert_allclose(derivative, numeric, atol=1e-9, rtol=1e-8)

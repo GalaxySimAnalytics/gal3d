@@ -103,3 +103,54 @@ def test_new_models_are_tagged_and_incompatible_versions_rejected(tmp_path):
         file["meta"].attrs[TAG] = "unknown-v2"
     with pytest.raises(ValueError, match="convention"):
         ModelResult.load_from_file(path)
+
+
+@pytest.mark.parametrize("frame", ["world", "rotated"])
+def test_missing_legacy_center_requires_supplied_constraint(legacy, frame):
+    with h5py.File(legacy, "a") as file:
+        params = file["fit/parameters"]
+        params.attrs["param_names"] = [n for n in params.attrs["param_names"] if n != "x"]
+        for suffix in ("", "_lb", "_ub", "_err"):
+            del params["x" + suffix]
+    with pytest.warns(UserWarning, match="resolve_shift_euler"):
+        old = ModelResult.load_from_file(str(legacy), group_path="fit")
+    with pytest.raises(ValueError, match="Missing legacy parameters"):
+        old.resolve_shift_euler(source_frame=frame)
+
+    template = _model().structure
+    template.parameters.fix_parameters(x=0.16)
+    with pytest.warns(UserWarning, match="resolve_shift_euler"):
+        restored = ModelResult.load_from_file(str(legacy), structure=template, group_path="fit")
+    result = restored.resolve_shift_euler(source_frame=frame)
+    np.testing.assert_allclose(result[0].parameters["pos"], result["pos"][0])
+
+
+def test_constraint_cannot_reinterpret_world_snapshots(legacy, tmp_path):
+    with pytest.warns(UserWarning, match="resolve_shift_euler"):
+        old = ModelResult.load_from_file(str(legacy), group_path="fit")
+    migrated = old.resolve_shift_euler(source_frame="rotated")
+    path = str(tmp_path / "resolved.h5")
+    migrated.save_to_file(path)
+    other = _model()
+    other.structure.parameters.fix_parameters(x=0.16)
+    with pytest.raises(ValueError, match="constraint"):
+        ModelResult.load_from_file(path, structure=other.structure)
+    with pytest.raises(ValueError, match="constraint"):
+        _ = other + migrated
+
+
+def test_strict_legacy_reader_without_convention_key(legacy, monkeypatch):
+    from gal3d.optimization.model_io_plugins import HDF5ModelIO
+
+    read = HDF5ModelIO._read_model
+
+    def strict_read(cls, filename, keys, **kwargs):
+        if TAG in keys:
+            raise KeyError(TAG)
+        return read(filename, keys, **kwargs)
+
+    monkeypatch.setattr(HDF5ModelIO, "_read_model", classmethod(strict_read))
+    with pytest.warns(UserWarning, match="resolve_shift_euler"):
+        unmarked = HDF5ModelIO.load(str(legacy), group_path="fit")
+    assert unmarked.shift_euler_convention is None
+    np.testing.assert_array_equal(unmarked["pos"], _model()["pos"])

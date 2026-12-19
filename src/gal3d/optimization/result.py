@@ -510,7 +510,7 @@ class ModelResult(Models):
     ----------
     """
 
-    # A pre-convention pickle has no instance field. Never infer its center frame.
+    # Never infer the frame of unmarked historical parameters.
     _shift_euler_convention: str | None = None
 
     def __init__(
@@ -617,6 +617,18 @@ class ModelResult(Models):
         """Versioned ShiftEuler convention, or None for unmarked or unrelated models."""
         return self._shift_euler_convention
 
+    def _check_shift_euler_constraints(self, rows: list["Parameters"]) -> None:
+        """Prevent a template from changing stored world coordinates when a row is selected."""
+        rules = self.structure.parameters.constraint_keys()
+        if not rules:
+            return
+        for row in rows:
+            values = row.structure_parameters
+            selected = self.structure.clone_with_parameters(**values)
+            for name in rules:
+                if not np.isclose(selected.parameters[name], values[name], atol=1e-14, rtol=1e-12):
+                    raise ValueError(f"Template constraint on {name!r} conflicts with a stored ShiftEuler row")
+
     def resolve_shift_euler(self, *, source_frame: Literal["world", "rotated"]) -> "ModelResult":
         """Resolve an unmarked ShiftEuler model without changing this result or its file.
 
@@ -629,25 +641,27 @@ class ModelResult(Models):
 
         if self.structure.coordinate_name != "ShiftEuler" or self.shift_euler_convention is not None:
             raise ValueError("Only unmarked ShiftEuler models can be resolved")
-        if source_frame == "world":
-            manual = copy.deepcopy(self)
-            manual._shift_euler_convention = self._world_convention()
-            return manual
-        if source_frame != "rotated":
+        if source_frame not in ("world", "rotated"):
             raise ValueError("source_frame must be 'world' or 'rotated'")
         if not self._param_sets:
             raise ValueError("No ShiftEuler rows to convert")
+        structure = self.structure.copy()
+        structure.parameters = structure.create_parameters()
+        for old in self._param_sets:
+            missing = structure.parameters.keys() - set(old.all_parameter_names)
+            if missing:
+                raise ValueError(f"Missing legacy parameters {sorted(missing)}. Load with the original structure.")
+        if source_frame == "world":
+            self._check_shift_euler_constraints(self._param_sets)
+            manual = copy.deepcopy(self)
+            manual._shift_euler_convention = self._world_convention()
+            return manual
 
         # Historical constraints may refer to local x/y/z, even on other axes.
         # Materialize each row independently, including repeated slice indices.
-        structure = self.structure.copy()
-        structure.parameters = structure.create_parameters()
         rows = []
         for old in self._param_sets:
             row = Parameters(old.structure_parameters)
-            missing = structure.parameters.keys() - row.keys()
-            if missing:
-                raise ValueError(f"Missing legacy parameters {sorted(missing)}. Load with the original structure.")
             row.add_derived(structure.derived_param_funcs())
             row.add_info(**{key: copy.deepcopy(old.get_info(key)) for key in old.info_keys()})
             center = row.get_derived("pos") @ row.get_derived("rot_matrix")
@@ -817,6 +831,8 @@ class ModelResult(Models):
                 raise ValueError(f"{other} has a different structure")
             if self.shift_euler_convention != other.shift_euler_convention:
                 raise ValueError("Cannot combine models with different ShiftEuler conventions")
+            if self.shift_euler_convention and self.structure is not other.structure:
+                self._check_shift_euler_constraints(other._param_sets)
             if combined is self:
                 combined = self.__copy__()
             combined._param_sets.extend(other._param_sets)

@@ -187,7 +187,14 @@ class ModelIOBase(PluginBase):
         keys = ["coordinate_name", "geometry_name", "error_method_name", "error_func_name"] if structure is None else []
         if structure is None or structure.coordinate_name == "ShiftEuler":
             keys.append(_CONVENTION)
-        metadata, param_sets, opt_results = cls._read_model(filename, keys, **kwargs)
+        try:
+            metadata, param_sets, opt_results = cls._read_model(filename, keys, **kwargs)
+        except KeyError as error:
+            # Older plugins can require every requested metadata key to exist.
+            if error.args != (_CONVENTION,) or _CONVENTION not in keys:
+                raise
+            keys.remove(_CONVENTION)
+            metadata, param_sets, opt_results = cls._read_model(filename, keys, **kwargs)
 
         if structure is not None:
             for param_set in param_sets:
@@ -211,7 +218,8 @@ class ModelIOBase(PluginBase):
             if convention is None:
                 result._shift_euler_convention = None
                 warnings.warn(
-                    "Unmarked ShiftEuler model. Coordinates were loaded unchanged and will be evaluated as "
+                    f"Unmarked ShiftEuler model in {filename!r} (group {kwargs.get('group_path', '/')!r}). "
+                    "Coordinates were loaded unchanged and will be evaluated as "
                     "world centers. Call resolve_shift_euler(source_frame='rotated') for legacy fast fits "
                     "or source_frame='world' for world centers.",
                     UserWarning,
@@ -219,6 +227,8 @@ class ModelIOBase(PluginBase):
                 )
             elif convention != result.shift_euler_convention:
                 raise ValueError(f"Unsupported ShiftEuler convention {convention!r}")
+            else:
+                result._check_shift_euler_constraints(param_sets)
         elapsed = time.time() - start_time
         logger.debug("Model loaded from %s in %.2f seconds (n: %d)", filename, elapsed, len(param_sets))
         return result

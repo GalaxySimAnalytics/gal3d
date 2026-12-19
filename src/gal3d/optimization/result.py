@@ -562,7 +562,12 @@ class ModelResult(Models):
         if col == "cost":
             try:
                 # Only the built-in property is a direct projection of the stored rows.
-                c = self._opt_results[idx].cost if type(self).cost is ModelResult.cost else self.cost[idx]
+                if type(self).cost is ModelResult.cost:
+                    c = getattr(self._opt_results[idx], "cost", None)
+                    if c is None:
+                        return "—"
+                else:
+                    c = self.cost[idx]
             except IndexError:
                 return "—"
             if isinstance(c, np.ndarray) and c.ndim == 0:

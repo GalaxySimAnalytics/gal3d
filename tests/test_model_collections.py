@@ -141,3 +141,10 @@ def test_display_respects_an_overridden_cost_property():
     row = ScaledCost(structure, OptimizeResult(cost=2.5), structure.parameters)
     assert "250.000" in repr(row)
     assert "250.000" in row._repr_html_()
+
+
+def test_display_accepts_results_without_a_cost():
+    structure = StructureCore("RotateOnly", "Ellipsoid")
+    row = ModelResult(structure, OptimizeResult(success=True), structure.parameters)
+    assert "—" in repr(row)
+    assert "—" in row._repr_html_()

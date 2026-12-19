@@ -11,19 +11,11 @@ from ._rotation_eular_util import EulerAngles
 __all__ = ["EulerShift", "ShiftEuler", "ShiftOnly", "RotateOnly"]
 
 
-def _shift_jacobian(n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Return one independent, writable derivative per translation parameter."""
-    dx = np.array([-np.ones(n), np.zeros(n), np.zeros(n)])
-    dy = np.array([np.zeros(n), -np.ones(n), np.zeros(n)])
-    dz = np.array([np.zeros(n), np.zeros(n), -np.ones(n)])
-    return dx.T, dy.T, dz.T
-
-
-def _euler_shift_jacobian(
-    pos: np.ndarray, center: np.ndarray, rotation: EulerAngles, seq: str
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    angles = rotation.jacobian_euler(pos=Shift(pos, -center), seq=seq)
-    return (*_shift_jacobian(len(pos)), *angles)
+def _shift_jacobian(n: int, matrix: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Each input center component contributes a column of -I or -R."""
+    basis = np.eye(3) if matrix is None else matrix
+    dx, dy, dz = (-np.broadcast_to(column, (n, 3)) for column in basis.T)
+    return dx, dy, dz
 
 
 class ShiftOnly(CoordinateBase):
@@ -114,6 +106,17 @@ class _EulerRotation:
     """Euler convention shared by rotation-only and translated coordinates."""
 
     EulerSeq = _DEFAULT_SEQ
+
+    _seq: str
+
+    def _rotation_latex(self) -> str:
+        factors = [
+            rf"R_{{{axis.lower()}}}({theta})"
+            for axis, theta in zip(self._seq, (r"\alpha", r"\beta", r"\gamma"), strict=True)
+        ]
+        if self._seq.islower():
+            factors.reverse()
+        return rf"\ R_{{{self._seq}}}(\alpha,\beta,\gamma)=" + r"\,".join(factors)
 
     @classmethod
     def mat_to_angle(cls, mat: np.ndarray) -> np.ndarray:
@@ -214,12 +217,7 @@ class RotateOnly(_EulerRotation, CoordinateBase):
 
     @property
     def _latex_other(self) -> str:
-        # Define R_seq composition explicitly, matching the seq string order
-        # so angles map as (ang1, ang2, ang3) -> (axis seq[0], seq[1], seq[2])
-        return (
-            rf"\ R_{{{self._seq}}}(\alpha,\beta,\gamma)"
-            rf"=R_{{{self._seq[0]}}}(\alpha)\,R_{{{self._seq[1]}}}(\beta)\,R_{{{self._seq[2]}}}(\gamma)"
-        )
+        return self._rotation_latex()
 
 
 class EulerShift(_EulerRotation, CoordinateBase):
@@ -365,7 +363,12 @@ class EulerShift(_EulerRotation, CoordinateBase):
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         seq = cls.EulerSeq if seq is None else seq
         rotation = EulerAngles.from_euler(seq, [ang1, ang2, ang3])
-        return _euler_shift_jacobian(pos, np.array([x, y, z], dtype=float), rotation, seq)
+        if cls._world_center:
+            pos = Shift(pos, np.array([x, y, z], dtype=float))
+            translation = _shift_jacobian(len(pos), rotation.as_matrix())
+        else:
+            translation = _shift_jacobian(len(pos))
+        return (*translation, *rotation.jacobian_euler(pos, seq))
 
     @classmethod
     def PNlatex(cls):
@@ -382,11 +385,7 @@ class EulerShift(_EulerRotation, CoordinateBase):
 
     @property
     def _latex_other(self) -> str:
-        return (
-            r"\ \mathbf{c}=\begin{bmatrix}x_c&y_c&z_c\end{bmatrix},\ "
-            rf"\ R_{{{self._seq}}}(\alpha,\beta,\gamma)"
-            rf"=R_{{{self._seq[0]}}}(\alpha)\,R_{{{self._seq[1]}}}(\beta)\,R_{{{self._seq[2]}}}(\gamma)"
-        )
+        return r"\ \mathbf{c}=\begin{bmatrix}x_c&y_c&z_c\end{bmatrix},\ " + self._rotation_latex()
 
 
 class ShiftEuler(EulerShift):

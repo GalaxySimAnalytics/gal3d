@@ -74,3 +74,21 @@ def test_coordinate_jacobian_matches_each_parameter(plugin, quick, seq, middle):
     for name, derivative, delta in zip(plugin.PN, derivatives, step * np.eye(len(values)), strict=True):
         expected = (transform(values + delta) - transform(values - delta)) / (2 * step)
         np.testing.assert_allclose(derivative, expected, rtol=0, atol=2e-9, err_msg=name)
+
+
+def test_degree_input_uses_degree_derivatives_and_preserves_original_angles():
+    degrees = np.array([23.0, 90.0, 20.0])
+    rotation = EulerAngles.from_euler("zyx", degrees, degrees=True)
+    radians = np.deg2rad(degrees)
+    degrees[:] = 0
+    for i, derivative in enumerate(rotation.d_euler("zyx")):
+        expected = _rodrigues_derivative("zyx", radians, i) * np.pi / 180
+        np.testing.assert_allclose(derivative, expected, rtol=0, atol=1e-14)
+
+
+def test_matrix_input_uses_principal_angles_in_requested_sequence():
+    angles = (0.3, -0.2, 0.1)
+    matrix = EulerAngles.from_euler("xyz", angles).as_matrix()
+    derivatives = EulerAngles.from_matrix(matrix).d_euler("xyz")
+    for i, derivative in enumerate(derivatives):
+        np.testing.assert_allclose(derivative, _rodrigues_derivative("xyz", angles, i), rtol=0, atol=1e-14)

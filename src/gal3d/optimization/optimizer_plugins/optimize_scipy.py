@@ -65,11 +65,6 @@ class OptimizerScipy(OptimizerBase):
     The minimize function provides a common interface to unconstrained and constrained minimization algorithms for multivariate scalar functions in scipy.optimize
     """
 
-    def __init__(self, algorithm: str, algo_options: dict | None = None):
-        if algo_options is None:
-            algo_options = {}
-        super().__init__(algorithm, algo_options)
-
     def fitting(
         self,
         fun: Callable,
@@ -80,11 +75,7 @@ class OptimizerScipy(OptimizerBase):
         param_names: list[str] | None = None,
         **kwargs: Any,
     ) -> OptimizeResult:
-        func_args = func_args or ()
-        func_kwargs = func_kwargs or {}
-
-        def fn(x):
-            return fun(x, *func_args, **func_kwargs)
+        objective = self.bind_objective(fun, func_args, func_kwargs)
 
         if self.algo_name in ["trf", "dogbox", "lm"]:
             solver = optimize.least_squares
@@ -92,8 +83,8 @@ class OptimizerScipy(OptimizerBase):
         else:
             solver = optimize.minimize
             kwargs["options"] = self.algo_options
-        res = solver(fun=fn, x0=x0, method=self.algo_name, bounds=bounds, **self.kwargs, **kwargs)
-        start_fun = fn(x0)
+        res = solver(fun=objective, x0=x0, method=self.algo_name, bounds=bounds, **self.kwargs, **kwargs)
+        start_fun = objective(x0)
         start_params = np.array(x0)
         params = self.create_params(res.x, param_names=param_names, param_lbs=bounds.lb, param_ubs=bounds.ub)
         return process_scipy_result(self.algo_name, start_params, start_fun, res, params)

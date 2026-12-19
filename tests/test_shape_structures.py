@@ -121,7 +121,7 @@ def fake_shape_plugins():
         @staticmethod
         def quick_jacobian(*, scale, pos):
             radius = np.linalg.norm(_as_pos(pos), axis=1)
-            return (-radius / scale ** 2,)
+            return (-radius / scale**2,)
 
     @FakeRadiusGeometry.derived
     def doubled_scale(params):
@@ -235,7 +235,9 @@ class TestStructureCore:
 
         x_edge, y_edge = core.generate_edge2D(angle_bins=np.linspace(0.0, np.pi, 4), radius_bins=np.array([0.5, 1.0]))
         assert x_edge.shape == y_edge.shape == (4,)
-        rotated_edge = core.generate_edge2D(angle_bins=np.linspace(0.0, np.pi, 3), radius_bins=np.array([1.0]), rotation=np.eye(3))
+        rotated_edge = core.generate_edge2D(
+            angle_bins=np.linspace(0.0, np.pi, 3), radius_bins=np.array([1.0]), rotation=np.eye(3)
+        )
         assert rotated_edge[0].shape == (3,)
         with pytest.raises(ValueError, match="angle_bins"):
             core.generate_edge2D(angle_bins=np.empty((1, 1)))
@@ -319,13 +321,11 @@ class TestStructure3D:
             residual = curve_structure.calculate_error(pos)
             assert residual.shape == (3,)
 
-        azimuth_structure = Structure3D(coordinate_cls, geometry_cls, demo_rscale_error, "isodensity_curve_dcall_azimuthal")
+        azimuth_structure = Structure3D(
+            coordinate_cls, geometry_cls, demo_rscale_error, "isodensity_curve_dcall_azimuthal"
+        )
         azimuth_residual = azimuth_structure.calculate_error(
-            pos,
-            azimuth_n_mu_bins=2,
-            azimuth_min_count=1,
-            azimuth_min_sin_theta=0.0,
-            azimuth_m=1,
+            pos, azimuth_n_mu_bins=2, azimuth_min_count=1, azimuth_min_sin_theta=0.0, azimuth_m=1
         )
         assert azimuth_residual.ndim == 1
 
@@ -341,14 +341,7 @@ class TestStructure3D:
         assert result._param_sets[0]["scale"] == 1.25
 
     def test_azimuthal_fourier_residual_edge_cases_and_nonempty_case(self):
-        pos = np.array(
-            [
-                [1.0, 0.0, 0.0],
-                [0.0, 1.0, 0.0],
-                [-1.0, 0.0, 0.0],
-                [0.0, -1.0, 0.0],
-            ]
-        )
+        pos = np.array([[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [-1.0, 0.0, 0.0], [0.0, -1.0, 0.0]])
         f = np.array([1.0, 1.1, 0.9, 1.2])
         r = np.ones(4)
 
@@ -368,3 +361,116 @@ class TestStructure3D:
         monkeypatch.setattr(shape_module, "_azimuthal_fourier_residual", lambda *args, **kwargs: np.empty(0))
         residual = structure.calculate_error(np.array([[1.0, 0.0, 0.0]]))
         assert residual.shape == (1,)
+
+
+@pytest.mark.parametrize("from_result", [False, True])
+def test_cloned_objective_uses_the_clone_error_settings(from_result):
+    from gal3d.optimization.result import ModelResult
+
+    original = Structure3D("RotateOnly", "Ellipsoid", "sums_dev_rscale", "isodensity_curve_fcall")
+    if from_result:
+        clone = ModelResult(original, OptimizeResult(cost=1), original.parameters.new())[0]
+    else:
+        clone = original.copy()
+
+    clone.use_ln_error = True
+    pos = np.array([[6.0, 0.0, 0.0]])
+    np.testing.assert_allclose(clone.calculate_error(pos), [np.log(4.0)])
+    np.testing.assert_allclose(original.calculate_error(pos), [3.0])
+
+
+@pytest.mark.parametrize("from_result", [False, True])
+def test_copy_preserves_custom_structure_and_rebinds_both_callbacks(from_result):
+    from gal3d.optimization.result import ModelResult
+
+    class WeightedStructure(Structure3D):
+        def __init__(self, weight):
+            self.weight = weight
+            super().__init__("RotateOnly", "Ellipsoid", self.loss, self.evaluate)
+
+        def loss(self, f_call):
+            return self.weight * f_call
+
+        def evaluate(self, params, **kwargs):
+            return self._error_func(self.parameters["a"]) + self.weight
+
+    original = WeightedStructure(3.0)
+    if from_result:
+        clone = ModelResult(original, OptimizeResult(cost=1), original.parameters.new())[0]
+    else:
+        clone = original.copy()
+
+    pos = np.array([[1.0, 2.0, 3.0]])
+    assert clone.calculate_error(pos) == original.calculate_error(pos) == 12.0
+    assert isinstance(clone, WeightedStructure)
+    clone.weight = 5.0
+    clone.parameters["a"] = 2.0
+    assert clone.calculate_error(pos) == 15.0
+    assert original.calculate_error(pos) == 12.0
+
+
+def test_copy_retains_subclass_state_for_independent_components():
+    class CustomCore(StructureCore):
+        pass
+
+    class CustomError(StructureError):
+        def __init__(self, weight):
+            self.weight = weight
+            super().__init__(demo_error_func, self.evaluate)
+
+        def evaluate(self):
+            return self.weight
+
+    core = CustomCore("RotateOnly", "Ellipsoid")
+    clone = core.clone_with_parameters(**{**core.parameters, "a": 2.0})
+    assert isinstance(clone, CustomCore)
+    assert clone.parameters["a"] == 2.0
+    assert core.parameters["a"] == 3.0
+
+    error = CustomError(3.0)
+    copied = error.copy()
+    assert isinstance(copied, CustomError)
+    assert copied._error_method() == 3.0
+    copied.weight = 4.0
+    assert copied._error_method() == 4.0
+    assert error._error_method() == 3.0
+
+
+def test_copy_keeps_registered_function_and_external_receivers(fake_shape_plugins):
+    @StructureError.compute_method_registry("alias")
+    def original_method(self):
+        return self
+
+    original = StructureError(demo_error_func, "alias")
+    StructureError.compute_method_registry("alias")(lambda self: None)
+    clone = original.copy()
+    assert clone._error_method() is clone
+
+    external = StructureError(original._error_method, original._error_method)
+    external_copy = external.copy()
+    assert external_copy._error_method() is original
+    assert external_copy._error_func() is original
+    direct = StructureError(demo_error_func, original_method)
+    assert direct.copy()._error_method is original_method
+
+
+@pytest.mark.parametrize("with_error", [False, True])
+def test_fixed_parameters_survive_model_selection_and_display(with_error):
+    from gal3d.optimization.result import ModelResult
+
+    if with_error:
+        structure = Structure3D("RotateOnly", "Ellipsoid", "sums_dev_rscale", "isodensity_curve_fcall")
+    else:
+        structure = StructureCore("RotateOnly", "Ellipsoid")
+    structure.parameters.fix_parameters(a=2.0, ang2=0.3, eps_ab=0.4)
+    row = ModelResult(structure, OptimizeResult(cost=1), structure.parameters.new())[0]
+
+    assert list(row.parameters) == list(structure.parameters)
+    assert len(row.parameters.scipy_bounds.lb) == len(structure.parameters)
+    assert row.parameters["a"] == 2.0
+    assert row.parameters["ang2"] == 0.3
+    assert row.parameters["b"] == pytest.approx(1.2)
+    assert repr(row) == repr(structure)
+    row.parameters.del_equal_constraints("a")
+    assert "a" in row.parameters
+    assert "a" in structure.parameters.constraint_keys()

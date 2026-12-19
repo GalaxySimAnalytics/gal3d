@@ -76,8 +76,8 @@ class ModelIOBase(PluginBase, metaclass=abc.ABCMeta):
         cls,
         model: ModelResult,
         filename: str,
-        info_keys: tuple[str, ...] = ("parameter",),
-        result_keys: tuple[str, ...] = ("cost", "success", "n_fun_evals", "n_iterations"),
+        info_keys: tuple[str, ...] = ...,
+        result_keys: tuple[str, ...] = ...,
         metadata: dict[str, Any] | None = None,
         overwrite: bool = False,
         **kwargs: Any,
@@ -168,10 +168,7 @@ class ModelIOBase(PluginBase, metaclass=abc.ABCMeta):
         """
     @classmethod
     def extract_data_from_model(
-        cls,
-        model: ModelResult,
-        info_keys: tuple[str, ...] = ("parameter",),
-        result_keys: tuple[str, ...] = ("cost", "success", "n_fun_evals", "n_iterations"),
+        cls, model: ModelResult, info_keys: tuple[str, ...] = ..., result_keys: tuple[str, ...] = ...
     ) -> dict[Literal["meta", "parameters", "opt_info"], dict[str, Any] | MetaDataDict]:
         """
         Extract all relevant data from a ModelResult for saving or management.

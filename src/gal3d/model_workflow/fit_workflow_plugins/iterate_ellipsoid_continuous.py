@@ -139,7 +139,7 @@ from gal3d.model_workflow.fit_workflow import FitInput, FitWorkflowBase
 from gal3d.optimization.result import ModelResult
 from gal3d.point.util import solve_eigenvalues
 
-from .util import EllipsoidResultBuilder
+from .util import EllipsoidResultBuilder, _right_handed
 
 if TYPE_CHECKING:
     from gal3d.density import DensitySource
@@ -350,8 +350,7 @@ def _shape_tensor_to_axes(
     abc2, rot_mat = solve_eigenvalues(S, sort_descending=True)
     new_axes = np.sqrt(np.abs(abc2))
 
-    if np.linalg.det(rot_mat) < 0:
-        rot_mat = -rot_mat
+    rot_mat = _right_handed(rot_mat)
 
     if volume_conserve:
         vol_old = float(np.prod(a_old))
@@ -657,49 +656,24 @@ class IterateEllipsoidDensity(FitWorkflowBase, EllipsoidResultBuilder):
     def _parse_iteration_config(kwargs: dict[str, Any]) -> EllipsoidIterationConfig:
         """Build iteration config from workflow keyword arguments."""
         return EllipsoidIterationConfig(
-            max_iterations=int(kwargs.get("max_iterations", 30)),
-            tol=float(kwargs.get("tol", 1e-3)),
-            volume_conserve=bool(kwargs.get("volume_conserve", False)),
-            damping=float(kwargs.get("damping", 0.8)),
+            max_iterations=int(kwargs.get("max_iterations", EllipsoidIterationConfig.max_iterations)),
+            tol=float(kwargs.get("tol", EllipsoidIterationConfig.tol)),
+            volume_conserve=bool(kwargs.get("volume_conserve", EllipsoidIterationConfig.volume_conserve)),
+            damping=float(kwargs.get("damping", EllipsoidIterationConfig.damping)),
         )
 
     @staticmethod
     def _parse_tensor_config(kwargs: dict[str, Any]) -> ShellTensorConfig:
         """Build shell tensor config from workflow keyword arguments."""
         return ShellTensorConfig(
-            n_sample=int(kwargs.get("n_sample", 512)),
-            method=kwargs.get("method", "fibonacci"),
+            n_sample=int(kwargs.get("n_sample", ShellTensorConfig.n_sample)),
+            method=kwargs.get("method", ShellTensorConfig.method),
             weight=DensityWeightConfig(
-                sigma_clip=kwargs.get("sigma_clip", 3.0),
-                log=kwargs.get("log", None),
-                log_dynamic_range=float(kwargs.get("log_dynamic_range", 1.0)),
+                sigma_clip=kwargs.get("sigma_clip", DensityWeightConfig.sigma_clip),
+                log=kwargs.get("log", DensityWeightConfig.log),
+                log_dynamic_range=float(kwargs.get("log_dynamic_range", DensityWeightConfig.log_dynamic_range)),
             ),
         )
-
-    def _init_trial_ellipsoid(
-        self, r: float, init_parameters: dict[str, Any] | None, volume_conserve: bool
-    ) -> tuple[np.ndarray, np.ndarray]:
-        """
-        Build initial axes and rotation from optional warm-start parameters.
-        """
-        axes_ref = np.ones(3, dtype=float) * r
-        ratio_axes = np.ones(3, dtype=float)
-        rotation = np.eye(3, dtype=float)
-
-        if init_parameters:
-            ratio_axes[1] = (1.0 - init_parameters.get("eps_ab", 0.0)) * ratio_axes[0]
-            ratio_axes[2] = (1.0 - init_parameters.get("eps_bc", 0.0)) * ratio_axes[1]
-
-            ang1 = float(init_parameters.get("ang1", 0.0))
-            ang2 = float(init_parameters.get("ang2", 0.0))
-            ang3 = float(init_parameters.get("ang3", 0.0))
-
-            from scipy.spatial.transform import Rotation as _Rotation
-
-            rotation = _Rotation.from_euler("zyx", [ang1, ang2, ang3]).as_matrix()
-
-        axes = self._to_new_ellipsoid(axes_ref, ratio_axes, volume_conservation=volume_conserve)
-        return axes, rotation
 
     def _iterate_once(
         self,

@@ -1,5 +1,4 @@
 import logging
-from functools import cached_property
 from typing import Any
 
 import numpy as np
@@ -26,8 +25,10 @@ class DensityEstimatorSPH(DensityEstimatorBase):
 
     Notes
     -----
-    The cached properties and query methods are documented individually. This class
-    mainly configures the KD-tree workflow and neighbor-selection options.
+    Density and gradient evaluation require all requested neighbors. Missing
+    neighbors (too few particles or too small a cutoff) raise ``ValueError``.
+    ``get_hsm`` reports the KD-tree distance, including infinity for missing
+    neighbors.
     """
 
     def __init__(
@@ -49,27 +50,64 @@ class DensityEstimatorSPH(DensityEstimatorBase):
         """
         super().__init__(pos, mass)
 
-        self.__generate_kd_options(k_nearest, r_cut, **kwargs)
+        build_options = func_optional_key(KDTree)
+        query_options = func_optional_key(KDTree.query)
+        build_options["leafsize"] = config.densitysph.leafsize
+        query_options["workers"] = config.densitysph.workers
+        query_options["k"] = k_nearest if k_nearest is not None else config.densitysph.k_neighbors
+        if r_cut:
+            query_options["distance_upper_bound"] = r_cut
 
-        self.tree = KDTree(self.pos, **self._tree_build_options)
+        logger.debug("cpu nums: %d", query_options["workers"])
+        build_options = update_dict_value(build_options, kwargs)
+        self._tree_query_options = update_dict_value(query_options, kwargs)
+        changed = {key: build_options[key] for key in ("leafsize", *kwargs) if key in build_options}
+        changed["workers"] = self._tree_query_options["workers"]
+        logger.debug("Build KDTree with options: %s", changed)
+        self.tree = KDTree(self.pos, **build_options)
 
-    @cached_property
-    def parameter(self) -> np.ndarray:
-        """Cached property that returns the parameter values at the input positions, and caches hsm."""
-        target_pos = self.pos
-        query_options = self._tree_query_options
-        n_d, n_index = self.tree.query(target_pos, **query_options)
-        return self._cal_density(n_d, n_index, **query_options)
+    def _query(self, target_pos: ArrayLike, options: dict[str, Any]) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Normalize targets and apply per-call overrides without changing the estimator defaults."""
+        positions = np.asarray(self.pos) if target_pos is self.pos else self.to_3d_array(target_pos)
+        query = update_dict_value(self._tree_query_options, options) if options else self._tree_query_options
+        if np.min(query["k"]) < 1:
+            raise ValueError("KDTree neighbor ranks must be positive.")
+        distances, indices = self.tree.query(positions, **query)
+        return positions, distances, indices
 
-    @cached_property
-    def gradient(self) -> np.ndarray:
-        """Cached property that returns the gradient of the parameter at the input positions."""
-        return self.get_gradient(self.pos)
+    def _validate_neighbors(self, indices: np.ndarray, k: Any) -> None:
+        """Check array dimensions and offsets before passing raw pointers to sph_density.h."""
+        count = self.tree.n
+        if np.shape(self.mass) != (count,) or np.shape(self.pos) != (count, 3):
+            raise ValueError("SPH requires one mass and one 3D position per particle in the KDTree.")
+        if indices.ndim != 2 or not indices.shape[1]:
+            raise ValueError("SPH requires a neighbor matrix. Use k >= 2 or a sequence of neighbor ranks.")
+        # The kernels calculate flat offsets into neighbors and xyz arrays with C int.
+        if max(indices.size, 3 * len(indices), 3 * count) > np.iinfo(np.intc).max:
+            raise ValueError("SPH arrays exceed the native index range.")
 
-    @cached_property
-    def hsm(self) -> np.ndarray:
-        """Cached property that returns the half-smooth length at the input positions."""
-        return self.get_hsm(self.pos)
+        # KDTree pads missing neighbors with index count. For scalar k, padding
+        # is always at the end. Explicit ranks can request neighbors in any order.
+        check = indices[:, -1] if np.isscalar(k) else indices
+        if check.max(initial=-1) >= count:
+            raise ValueError("SPH query has missing neighbors. Reduce k or increase the distance cutoff.")
+
+    def _evaluate(self, target_pos: ArrayLike, options: dict[str, Any], *, gradient: bool) -> np.ndarray:
+        """Prepare the contiguous, aligned buffers read by the two native SPH kernels."""
+        targets, distances, indices = self._query(target_pos, options)
+        self._validate_neighbors(indices, options.get("k", self._tree_query_options["k"]))
+        if len(targets) == 0:
+            return np.empty((0, 3) if gradient else (0,), dtype=np.float64)
+        distances = np.require(distances, dtype=np.float64, requirements=("C", "A"))
+        indices = np.require(indices, dtype=np.int32, requirements=("C", "A"))
+        mass = np.require(self.mass, dtype=np.float64, requirements=("C", "A"))
+        hsm = np.require(self.hsm, dtype=np.float64, requirements=("C", "A"))
+        if not gradient:
+            return sph_density(distances, indices, mass, hsm)
+
+        positions = np.require(self.pos, dtype=np.float64, requirements=("C", "A"))
+        targets = positions if targets is self.pos else np.require(targets, dtype=np.float64, requirements=("C", "A"))
+        return sph_gradient(distances, indices, mass, positions, hsm, targets)
 
     def get_hsm(self, target_pos: ArrayLike, **kwargs: Any) -> np.ndarray:
         """
@@ -87,13 +125,11 @@ class DensityEstimatorSPH(DensityEstimatorBase):
         results: array, shape(m,)
             The estimated half-smooth lengths at the target positions.
         """
-        target_pos = self.to_3d_array(target_pos)
-
-        query_options = update_dict_value(self._tree_query_options, kwargs)
-
-        n_d, n_index = self.tree.query(target_pos, **query_options)
-
-        return n_d[:, -1]
+        _, distances, _ = self._query(target_pos, kwargs)
+        if distances.ndim == 1:  # KDTree squeezes the neighbor axis for scalar k=1.
+            return distances
+        # The cached vector must not retain the entire (n, k) distance matrix.
+        return distances[:, -1].copy()
 
     def get_parameter(self, target_pos: ArrayLike, **kwargs: Any) -> np.ndarray:
         """
@@ -111,13 +147,7 @@ class DensityEstimatorSPH(DensityEstimatorBase):
         results : ndarray of shape (m,)
             The estimated parameter values at the target positions.
         """
-        target_pos = self.to_3d_array(target_pos)
-
-        query_options = update_dict_value(self._tree_query_options, kwargs)
-
-        n_d, n_index = self.tree.query(target_pos, **query_options)
-
-        return self._cal_density(n_d, n_index, **query_options)
+        return self._evaluate(target_pos, kwargs, gradient=False)
 
     def get_gradient(self, target_pos: ArrayLike, **kwargs: Any) -> np.ndarray:
         """
@@ -135,89 +165,4 @@ class DensityEstimatorSPH(DensityEstimatorBase):
         gradient: array, shape(m, 3)
             The estimated gradients at the target positions.
         """
-        target_pos = self.to_3d_array(target_pos)
-        query_options = update_dict_value(self._tree_query_options, kwargs)
-
-        n_d, n_index = self.tree.query(target_pos, **query_options)
-
-        return self._cal_gradient(target_pos, n_d, n_index)
-
-    def _cal_gradient(self, target_pos: np.ndarray, n_d: np.ndarray, n_index: np.ndarray, **kwargs: Any) -> np.ndarray:
-        """
-        Calculate the gradient based on the nearest neighbors.
-
-        Parameters
-        ----------
-        n_d: ndarray, shape(m, num_near)
-            The distances to the nearest neighbors for each target position.
-        n_index: ndarray, shape(m, num_near)
-            The indices of the nearest neighbors for each target position.
-
-        Returns
-        -------
-        gradient: array, shape(m, 3)
-            The estimated gradients at the target positions.
-        """
-        # Placeholder implementation
-        return sph_gradient(
-            n_d.astype(np.float64),
-            n_index.astype(np.int32),
-            self.mass.astype(np.float64),
-            self.pos.astype(np.float64),
-            self.hsm.astype(np.float64),
-            target_pos.astype(np.float64),
-        )
-
-    def _cal_density(self, n_d: np.ndarray, n_index: np.ndarray, **kwargs: Any) -> np.ndarray:
-        """
-        Calculate the parameter value based on the nearest neighbors.
-
-        Parameters
-        ----------
-        n_d: ndarray, shape(m, num_near)
-            The distances to the nearest neighbors for each target position.
-        n_index: ndarray, shape(m, num_near)
-            The indices of the nearest neighbors for each target position.
-
-        Returns
-        -------
-        fit_pa: array, shape(m,)
-            The estimated parameter values based on the nearest neighbors.
-        """
-        return sph_density(
-            n_d.astype(np.float64), n_index.astype(np.int32), self.mass.astype(np.float64), self.hsm.astype(np.float64)
-        )
-
-    def __generate_kd_options(self, k_nearest: int | None = None, r_cut: None | float = None, **kwargs: Any) -> None:
-        """
-        Generate options for KDTree construction and query.
-
-        Parameters
-        ----------
-        k_nearest: int, optional
-            The number of nearest neighbors to consider.
-        r_cut: float, optional
-            The maximum distance to consider for neighbors.
-        **kwargs: dict, optional
-            Additional keyword arguments passed to the KDTree constructor and query methods.
-        """
-
-        self._tree_build_options = func_optional_key(KDTree)
-        self._tree_query_options = func_optional_key(KDTree.query)
-
-        self._tree_build_options["leafsize"] = config.densitysph.leafsize
-        self._tree_query_options["workers"] = config.densitysph.workers
-        self._tree_query_options["k"] = k_nearest if k_nearest is not None else config.densitysph.k_neighbors
-        if r_cut:
-            self._tree_query_options["distance_upper_bound"] = r_cut
-
-        logger.debug("cpu nums: %d", self._tree_query_options["workers"])
-
-        self._tree_build_options = update_dict_value(self._tree_build_options, kwargs)
-
-        self._tree_query_options = update_dict_value(self._tree_query_options, kwargs)
-
-        changed_keys = ["leafsize"] + list(kwargs.keys())
-        changed_options = {k: self._tree_build_options[k] for k in changed_keys if k in self._tree_build_options}
-        changed_options["workers"] = self._tree_query_options["workers"]
-        logger.debug("Build KDTree with options: %s", changed_options)
+        return self._evaluate(target_pos, kwargs, gradient=True)

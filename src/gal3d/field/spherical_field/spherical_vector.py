@@ -6,9 +6,8 @@ import numpy as np
 from scipy.spatial import KDTree, SphericalVoronoi
 
 from gal3d.configuration import config
+from gal3d.util.array_operate import fibonacci_sampling, trans_to_Spherical_coordinates, unit_vector3d
 from gal3d.util.func_cache import CacheDict
-
-from .util import fibonacci_sampling, trans_to_Spherical_coordinates, unit_vector3d
 
 logger = logging.getLogger("gal3d.preprocessing.spherical_field.spherical_vector")
 

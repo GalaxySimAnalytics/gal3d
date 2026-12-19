@@ -15,6 +15,7 @@ out/
 
 # C extensions
 **/*.so
+**/*.pyd
 
 # Cython generated C/C++ files
 src/gal3d/visualization/render_wrapper.cpp

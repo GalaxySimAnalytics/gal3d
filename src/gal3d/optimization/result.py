@@ -7,7 +7,7 @@ import copy
 import logging
 from abc import ABC, abstractmethod
 from html import escape as _html_escape
-from typing import TYPE_CHECKING, Any, Union, overload
+from typing import TYPE_CHECKING, Any, TypeVar, Union, overload
 
 try:
     from typing import Self  # type: ignore[attr-defined]
@@ -21,10 +21,30 @@ from gal3d.shape import Structure3D, StructureCore
 from .optimizer import OptimizeResult
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from .parameter import Parameter, Parameters
     from .resultplot import ResultErrorbar, ResultPlot, ResultScatter
 
 logger = logging.getLogger("gal3d.optimization.result")
+
+
+_Row = TypeVar("_Row")
+_DISPLAY_EDGE = 5
+
+_DEFAULT_IO_HANDLER = "HDF5ModelIO"
+# Shared with ModelIOBase so direct plugin calls persist the same fields.
+_DEFAULT_INFO_KEYS = ("parameter",)
+_DEFAULT_RESULT_KEYS = ("cost", "success", "n_fun_evals", "n_iterations")
+
+
+def _select_rows(rows: list[_Row], selector: slice | np.ndarray) -> list[_Row]:
+    """Apply the same validated selector to parameter rows and optimizer rows."""
+    if isinstance(selector, slice):
+        return rows[selector]
+    if selector.dtype == bool:
+        return [row for row, keep in zip(rows, selector, strict=False) if keep]
+    return [rows[i] for i in selector]
 
 
 class Models(ABC):
@@ -36,15 +56,11 @@ class Models(ABC):
     interface can be passed to :class:`~gal3d.visualization.model_projector.ModelProjector`
     plugins for 2D projection.
 
-    Subclasses must implement :meth:`structure`, :meth:`__len__`, and
-    :meth:`__getitem__` (supporting ``int``, ``str``, and ``slice`` keys).
+    Subclasses supply the structure and an ordered list of parameter sets.
+    The base implementation handles indexing and parameter lookup.
     """
 
     _param_sets: list["Parameters"]
-
-    # ------------------------------------------------------------------
-    # Abstract interface — subclasses must implement these
-    # ------------------------------------------------------------------
 
     @property
     @abstractmethod
@@ -52,10 +68,40 @@ class Models(ABC):
         """The underlying 3D structure (coordinate + geometry)."""
         ...
 
-    @abstractmethod
     def __len__(self) -> int:
         """Number of parameter sets in the collection."""
-        ...
+        return len(self._param_sets)
+
+    def keys(self):
+        """Get parameter keys from the first parameter set."""
+        if not self._param_sets or not hasattr(self._param_sets[0], "keys"):
+            return {}.keys()
+        return self._param_sets[0].keys()
+
+    def get(self, key: str, index: int | None = None, default: Any = None) -> list[Any] | Any:
+        """
+        Return the values for the given key from one or all parameter sets.
+
+        Parameters
+        ----------
+        key : str
+            The key to look up in the parameter sets.
+        index : int, optional
+            The index of the parameter set to return (default: None, return all).
+        default : Any, optional
+            Default value to return if key is not found.
+
+        Returns
+        -------
+        Any
+            The values for the given key from all parameter sets, or default if not found.
+        """
+        try:
+            if index is not None:
+                return self._param_sets[index][key]
+            return [params[key] for params in self._param_sets]
+        except KeyError:
+            return default
 
     # ------------------------------------------------------------------
     # __getitem__ hooks — override in subclasses for custom behaviour
@@ -91,12 +137,7 @@ class Models(ABC):
         Called by :meth:`__getitem__` on a fresh shallow copy.  Override in
         :class:`ModelResult` to additionally slice ``_opt_results``.
         """
-        if isinstance(k, slice):
-            self._param_sets = self._param_sets[k]
-        elif k.dtype == bool:
-            self._param_sets = [p for p, m in zip(self._param_sets, k, strict=False) if m]
-        else:  # integer array
-            self._param_sets = [self._param_sets[i] for i in k]
+        self._param_sets = _select_rows(self._param_sets, k)
 
     # ------------------------------------------------------------------
     # Unified __getitem__
@@ -155,11 +196,6 @@ class Models(ABC):
                 k += n
             return self.structure.clone_with_parameters(**self._get_params_for_structure(k))
 
-        elif isinstance(k, slice):
-            new = copy.copy(self)
-            new._apply_slice(k)
-            return new
-
         elif isinstance(k, np.ndarray):
             if k.dtype == bool:
                 if len(k) != len(self):
@@ -172,17 +208,12 @@ class Models(ABC):
                     raise IndexError(f"Indices {out_of_bounds} out of bounds (0-{len(self) - 1})")
             else:
                 raise TypeError(f"Numpy array index must be integers or booleans, got {k.dtype}")
-            new = copy.copy(self)
-            new._apply_slice(k)
-            return new
-
-        else:
+        elif not isinstance(k, slice):
             raise KeyError(f"Key must be a string, integer, slice, or numpy array, got {type(k).__name__}")
 
-    @abstractmethod
-    def keys(self):
-        """Get parameter keys from the first parameter set."""
-        ...
+        new = copy.copy(self)
+        new._apply_slice(k)
+        return new
 
     def __call__(self, pos: np.ndarray | list | tuple, *, item: int = 0, **kwargs: Any) -> np.ndarray:
         """
@@ -218,8 +249,8 @@ class Models(ABC):
 
     def _summary_fields(self) -> dict[str, str]:
         """Collect summary fields for the repr / HTML header line."""
-        coor = getattr(self.structure, "_coordinate_name", "N/A")
-        shape = getattr(self.structure, "_geometry_name", "N/A")
+        coor = getattr(self.structure, "coordinate_name", "N/A")
+        shape = getattr(self.structure, "geometry_name", "N/A")
         return {"num": str(len(self)), "coordinate": coor, "geometry": shape}
 
     def _extra_columns(self) -> list[str]:
@@ -289,22 +320,22 @@ class Models(ABC):
                 return f"{base}±{err_s}"
         return base
 
-    def _table_records(self, nd: int = 3) -> list[dict[str, str]]:
-        """Generate records for table display.  Each record is one parameter set.
-
-        Calls :meth:`_extra_columns`, :meth:`_extra_cell`, and
-        :meth:`_show_param_err` so subclasses can inject extra columns and
-        control error display without duplicating the loop.
-        """
-        if len(self) == 0:
-            return []
-
+    def _display_table(self, nd: int = 3) -> tuple[list[str], list[dict[str, str] | None]]:
+        """Build only visible text and HTML rows, using None to mark an omitted range."""
         param_names = list(self.keys())
         show_err = self._show_param_err()
         extra_cols = self._extra_columns()
-        records: list[dict[str, str]] = []
+        records: list[dict[str, str] | None] = []
 
-        for idx in range(len(self)):
+        total = len(self)
+        indices: Iterable[int | None] = range(total)
+        if not self._display_show_all and total > 2 * _DISPLAY_EDGE:
+            indices = (*range(_DISPLAY_EDGE), None, *range(total - _DISPLAY_EDGE, total))
+
+        for idx in indices:
+            if idx is None:
+                records.append(None)
+                continue
             row: dict[str, str] = {"#": str(idx)}
             for col in extra_cols:
                 row[col] = self._extra_cell(idx, col, nd)
@@ -315,7 +346,7 @@ class Models(ABC):
                 except (KeyError, IndexError):
                     row[name] = "—"
             records.append(row)
-        return records
+        return ["#", *extra_cols, *param_names], records
 
     # ------------------------------------------------------------------
     # __repr__
@@ -333,19 +364,7 @@ class Models(ABC):
         if len(self) == 0:
             return header + "\n(empty)\n"
 
-        records = self._table_records()
-        extra_cols = self._extra_columns()
-        cols = ["#"] + extra_cols + list(self.keys())
-
-        total = len(records)
-        edge = 5
-        force_show_all = bool(getattr(self, "_display_show_all", False))
-        truncated = not force_show_all and total > 2 * edge
-        display_rows: list[dict[str, str] | None]
-        if truncated:
-            display_rows = list(records[:edge]) + [None] + list(records[-edge:])
-        else:
-            display_rows = list(records)
+        cols, display_rows = self._display_table()
 
         # column widths
         col_w = {c: len(c) for c in cols}
@@ -369,8 +388,8 @@ class Models(ABC):
         lines.append(sep)
 
         n_params = len(list(self.keys()))
-        note = f"[{total} rows × {n_params} parameters]"  # ×
-        if truncated:
+        note = f"[{len(self)} rows × {n_params} parameters]"  # ×
+        if None in display_rows:
             note += "  —  head(n) / tail(n) to select rows"  # —
         lines.append(note)
         return "\n".join(lines) + "\n"
@@ -399,20 +418,7 @@ class Models(ABC):
                 summary_parts.append(_html_escape(info[key]))
         summary_text = "&nbsp;&#124;&nbsp;".join(summary_parts) + "&nbsp;&#124;"
 
-        records = self._table_records()
-        extra_cols = self._extra_columns()
-        param_names = list(self.keys())
-        cols = ["#"] + extra_cols + param_names
-
-        total = len(records)
-        edge = 5
-        force_show_all = bool(getattr(self, "_display_show_all", False))
-        truncated = not force_show_all and total > 2 * edge
-        display_rows: list[dict[str, str] | None]
-        if truncated:
-            display_rows = list(records[:edge]) + [None] + list(records[-edge:])
-        else:
-            display_rows = list(records)
+        cols, display_rows = self._display_table()
 
         def _col_class(col: str) -> str:
             if col == "#":
@@ -432,15 +438,15 @@ class Models(ABC):
         tbody = "\n".join(body_parts)
 
         note_html = ""
-        if truncated:
+        if None in display_rows:
             note_html = (
-                f"<div class='mr-note'>showing first {edge} and last {edge}"
-                f" of {total} rows &mdash; use"
+                f"<div class='mr-note'>showing first {_DISPLAY_EDGE} and last {_DISPLAY_EDGE}"
+                f" of {len(self)} rows &mdash; use"
                 " <code>head(n)</code>&nbsp;/&nbsp;<code>tail(n)</code>"
                 " or slicing to select rows.</div>"
             )
-        elif force_show_all:
-            note_html = f"<div class='mr-note'>showing all {total} rows (via head&nbsp;/&nbsp;tail).</div>"
+        elif self._display_show_all:
+            note_html = f"<div class='mr-note'>showing all {len(self)} rows (via head&nbsp;/&nbsp;tail).</div>"
 
         return (
             "<div class='mr-wrapper'>"
@@ -526,6 +532,16 @@ class ModelResult(Models):
         # Cache OptimizeResult fields for __getattr__ and __dir__
         self._optimize_result_attrs = set(optimize_result.keys())
 
+    @classmethod
+    def _from_rows(
+        cls, structure: Structure3D | StructureCore, param_sets: list["Parameters"], opt_results: list[OptimizeResult]
+    ) -> "ModelResult":
+        """Take ownership of materialized rows, using the first result to define attribute access."""
+        result = cls(structure=structure, optimize_result=opt_results[0], parameters=param_sets[0])
+        result._param_sets = param_sets
+        result._opt_results = opt_results
+        return result
+
     # ------------------------------------------------------------------
     # Display hooks (override Models defaults)
     # ------------------------------------------------------------------
@@ -536,7 +552,7 @@ class ModelResult(Models):
 
     def _summary_fields(self) -> dict[str, str]:
         fields = super()._summary_fields()
-        fields["error_method"] = getattr(self._structure, "_error_method_name", "N/A")
+        fields["error_method"] = getattr(self._structure, "error_method_name", "N/A")
         return fields
 
     def _extra_columns(self) -> list[str]:
@@ -545,9 +561,17 @@ class ModelResult(Models):
     def _extra_cell(self, idx: int, col: str, nd: int) -> str:
         if col == "cost":
             try:
-                c = self.cost[idx]
+                # Only the built-in property is a direct projection of the stored rows.
+                if type(self).cost is ModelResult.cost:
+                    c = getattr(self._opt_results[idx], "cost", None)
+                    if c is None:
+                        return "—"
+                else:
+                    c = self.cost[idx]
             except IndexError:
                 return "—"
+            if isinstance(c, np.ndarray) and c.ndim == 0:
+                c = c[()]
             if isinstance(c, (int, float, np.number)) and not np.isnan(c):
                 if abs(c) >= 10 ** (nd + 1):
                     return f"{c:.{nd}e}"
@@ -563,14 +587,6 @@ class ModelResult(Models):
     def cost(self) -> np.ndarray:
         """Get cost values from all optimization results."""
         return np.array([r.cost for r in self._opt_results])
-
-    def keys(self):
-        """
-        Get parameter keys from the first parameter set.
-        """
-        if not self._param_sets:
-            return {}.keys()
-        return self._param_sets[0].keys()
 
     def available_keys(self):
         """
@@ -616,31 +632,6 @@ class ModelResult(Models):
 
         return ResultPlot(self)
 
-    def get(self, key: str, index: int | None = None, default: Any = None) -> list[Any] | Any:
-        """
-        Mimic dict.get: Return the values for the given key from all parameter sets.
-
-        Parameters
-        ----------
-        key : str
-            The key to look up in the parameter sets.
-        index : int, optional
-            The index of the parameter set to return (default: None, return all).
-        default : Any, optional
-            Default value to return if key is not found.
-
-        Returns
-        -------
-        Any
-            The values for the given key from all parameter sets, or default if not found.
-        """
-        try:
-            if index is not None:
-                return self._param_sets[index][key]
-            return [params[key] for params in self._param_sets]
-        except KeyError:
-            return default
-
     # ------------------------------------------------------------------
     # __getitem__ hooks (override Models)
     # ------------------------------------------------------------------
@@ -648,7 +639,7 @@ class ModelResult(Models):
     def _resolve_string_key(self, k: str) -> np.ndarray:
         """Add ``_lb`` / ``_ub`` / ``_err`` suffix resolution on top of base lookup."""
         try:
-            return np.array([params[k] for params in self._param_sets])
+            return super()._resolve_string_key(k)
         except KeyError:
             pass
 
@@ -665,12 +656,7 @@ class ModelResult(Models):
     def _apply_slice(self, k: slice | np.ndarray) -> None:
         """Slice ``_param_sets`` and ``_opt_results``."""
         super()._apply_slice(k)
-        if isinstance(k, slice):
-            self._opt_results = self._opt_results[k]
-        elif k.dtype == bool:
-            self._opt_results = [r for r, m in zip(self._opt_results, k, strict=False) if m]
-        else:  # integer array
-            self._opt_results = [self._opt_results[i] for i in k]
+        self._opt_results = _select_rows(self._opt_results, k)
 
     def _ipython_key_completions_(self) -> list[str]:
         if not self._param_sets:
@@ -720,11 +706,7 @@ class ModelResult(Models):
         """
         Create a shallow copy of this ModelResult object.
         """
-        new_obj = ModelResult(
-            structure=self._structure, optimize_result=self._opt_results[0], parameters=self._param_sets[0]
-        )
-        new_obj._opt_results = self._opt_results.copy()
-        new_obj._param_sets = self._param_sets.copy()
+        new_obj = ModelResult._from_rows(self._structure, self._param_sets.copy(), self._opt_results.copy())
         new_obj._optimize_result_attrs = self._optimize_result_attrs.copy()
         return new_obj
 
@@ -763,39 +745,36 @@ class ModelResult(Models):
         if not isinstance(other, ModelResult):
             raise TypeError(f"{other} is not a ModelResult type")
 
-        if not self._structure.is_equal(other._structure):
-            raise ValueError(f"{other} has a different structure")
+        return self._join_with([other])
 
-        # Create a new copy of self
-        combined = self.__copy__()
-        # Append the other's parameters and results
-        combined._param_sets.extend(other._param_sets)
-        combined._opt_results.extend(other._opt_results)
+    def _join_with(self, others: list["ModelResult"]) -> "ModelResult":
+        """Copy the first collection once, preserving its structure and cached attribute names."""
+        combined = self
+        for other in others:
+            if not self._structure.is_equal(other._structure):
+                raise ValueError(f"{other} has a different structure")
+            if combined is self:
+                combined = self.__copy__()
+            combined._param_sets.extend(other._param_sets)
+            combined._opt_results.extend(other._opt_results)
         return combined
-
-    def __len__(self) -> int:
-        """
-        Returns the number of parameter sets stored in the ModelResult object.
-
-        Returns
-        -------
-        int
-            The number of parameter sets.
-        """
-        return len(self._param_sets)
 
     def save_to_file(
         self,
         filename: str,
-        handler: str = "HDF5ModelIO",
-        info_keys: tuple[str, ...] = ("parameter",),
-        result_keys: tuple[str, ...] = ("cost", "success", "n_fun_evals", "n_iterations"),
+        handler: str = _DEFAULT_IO_HANDLER,
+        info_keys: tuple[str, ...] = _DEFAULT_INFO_KEYS,
+        result_keys: tuple[str, ...] = _DEFAULT_RESULT_KEYS,
         metadata: dict[str, Any] | None = None,
         overwrite: bool = False,
         **kwargs: Any,
     ) -> None:
         """
         Save the model result to an HDF5 file.
+
+        Constrained values are stored per row with equal lower and upper
+        bounds. Python constraint functions are not serialized. Pass the
+        original structure when loading to reuse its rules for further fits.
 
         Parameters
         ----------
@@ -832,7 +811,7 @@ class ModelResult(Models):
     def load_from_file(
         cls,
         filename: str,
-        handler: str = "HDF5ModelIO",
+        handler: str = _DEFAULT_IO_HANDLER,
         structure: Structure3D | StructureCore | None = None,
         **kwargs: Any,
     ) -> "ModelResult":
@@ -874,6 +853,17 @@ class EmptyModelResult(ModelResult):
 
     def __bool__(self):
         return False
+
+
+def combine_results(results: list[ModelResult]) -> ModelResult:
+    """Combine fitted rows in order, preserving Python addition for plugin-defined results."""
+    if not results:
+        return EmptyModelResult()
+    first, *others = results
+    if any(type(result) is not ModelResult for result in results):
+        # Respect empty-result identity and plugin overrides of __add__ or __radd__.
+        return sum(others, first)
+    return first._join_with(others)
 
 
 class FreeModel(Models):
@@ -928,40 +918,11 @@ class FreeModel(Models):
         """The underlying 3D structure."""
         return self._structure
 
-    def __len__(self) -> int:
-        """Number of parameter sets."""
-        return len(self._param_sets)
-
-    # ------------------------------------------------------------------
-    # dict-like helpers
-    # ------------------------------------------------------------------
-
-    def keys(self):
-        """Get parameter keys from the first parameter set."""
-        if not self._param_sets:
-            return {}.keys()
-        first = self._param_sets[0]
-        if hasattr(first, "keys"):
-            return first.keys()
-        return first.keys() if isinstance(first, dict) else {}.keys()
-
     def get(self, key: str, index: int | None = None, default: Any = None) -> list[Any] | Any:
-        """Mimic dict.get: return values for *key* from all parameter sets.
-
-        Parameters
-        ----------
-        key : str
-            The key to look up.
-        index : int, optional
-            If given, return only the value from that parameter set.
-        default : Any
-            Value returned when *key* is not found.
-        """
+        """Return the default for either a missing parameter or an out-of-range row."""
         try:
-            if index is not None:
-                return self._param_sets[index][key]
-            return [params[key] for params in self._param_sets]
-        except (KeyError, IndexError):
+            return super().get(key, index=index, default=default)
+        except IndexError:
             return default
 
     def _ipython_key_completions_(self) -> list[str]:
@@ -991,7 +952,7 @@ class FreeModel(Models):
         if not self._structure.is_equal(other._structure):
             raise ValueError("Structures differ; cannot combine FreeModel instances")
         combined = copy.copy(self)
-        combined._param_sets = self._param_sets + other._param_sets
+        combined._param_sets.extend(other._param_sets)
         return combined
 
     def __copy__(self):

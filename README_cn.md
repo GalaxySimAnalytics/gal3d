@@ -135,6 +135,8 @@ $$
 
 ## 开发环境
 
+[架构地图](docs/architecture.md)列出了模块职责、依赖检查和各类改动对应的测试。
+
 推荐使用 [uv](https://docs.astral.sh/uv/) (`curl -LsSf https://astral.sh/uv/install.sh | sh`) 配置开发环境。
 
 
@@ -145,14 +147,14 @@ $$
 ```bash
 git clone https://github.com/GalaxySimAnalytics/gal3d.git
 cd gal3d
-make setup
+UV_PYTHON=3.12 make setup
 ```
 **Windows** (PowerShell, 无 `make`):
 ```powershell
 git clone https://github.com/GalaxySimAnalytics/gal3d.git
 cd gal3d
-uv sync --extra dev --extra tests --extra optimizer
-uv run pre-commit install
+uv sync --python 3.12 --locked --extra dev --extra tests --extra optimizer
+uv run --no-sync pre-commit install
 ```
 
 ## 许可证

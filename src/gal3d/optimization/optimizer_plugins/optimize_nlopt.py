@@ -57,11 +57,6 @@ class OptimizerNLopt(OptimizerBase):
     NLopt is a free/open-source library for nonlinear optimization
     """
 
-    def __init__(self, algorithm: str, algo_options: dict | None = None):
-        if algo_options is None:
-            algo_options = {}
-        super().__init__(algorithm, algo_options)
-
     def fitting(
         self,
         fun: Callable,
@@ -72,15 +67,14 @@ class OptimizerNLopt(OptimizerBase):
         param_names: list[str] | None = None,
         **kwargs: Any,
     ) -> OptimizeResult:
-        func_args = func_args or ()
-        func_kwargs = func_kwargs or {}
+        objective = self.bind_objective(fun, func_args, func_kwargs)
 
         is_global = self.algo_name[0] == "G"
         start_params = np.asarray(x0)
         opt = nlopt.opt(getattr(nlopt, self.algo_name), len(start_params))
 
         def fn(x, *_):
-            return fun(x, *func_args, **func_kwargs)
+            return objective(x)
 
         opt.set_min_objective(fn)
         opt.set_lower_bounds(bounds.lb)
@@ -93,7 +87,7 @@ class OptimizerNLopt(OptimizerBase):
         opt.set_maxeval(self.algo_options.get("maxeval", len(start_params) * 1000))
 
         xopt = opt.optimize(start_params)
-        start_fun = fun(start_params, *func_args, **func_kwargs)
+        start_fun = objective(start_params)
         params = self.create_params(xopt, param_names=param_names, param_lbs=bounds.lb, param_ubs=bounds.ub)
         return _process_nlopt_results(self.algo_name, start_params, start_fun, opt, params, is_global)
 

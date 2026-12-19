@@ -1,35 +1,56 @@
+from copy import deepcopy
 
-
-import matplotlib.pyplot as plt
 import numpy as np
-
 import pytest
 
-
 from gal3d.analyzer import Gal3DAnalyzer
-from gal3d.optimization.result import ModelResult,EmptyModelResult
-from gal3d.visualization.model_projector import ModelProjector
-from gal3d.visualization.data_model_residual import show_image_model_residual
 from gal3d.characterization.characterizer import Characterizer
-from gal3d.characterization.characterizer_plugins import Bar
-from gal3d.characterization.characterizer_plugins import Disk
+from gal3d.characterization.characterizer_plugins import Bar, Disk
 from gal3d.optimization.model_io import ModelIO
 from gal3d.optimization.model_io_plugins import HDF5ModelIO
+from gal3d.optimization.result import EmptyModelResult, ModelResult
+from gal3d.visualization.data_model_residual import show_image_model_residual
+from gal3d.visualization.model_projector import ModelProjector
 
+
+def _analyze(particles) -> Gal3DAnalyzer:
+    return Gal3DAnalyzer.analyze(*particles, recenter=False)
 
 
 @pytest.fixture
 def gal(tng_galaxy_data) -> Gal3DAnalyzer:
-    """Fixture to create a Gal3DAnalyzer instance from test data."""
-    pos, mass = tng_galaxy_data
-    return Gal3DAnalyzer.analyze(pos, mass,recenter=False)
+    return _analyze(tng_galaxy_data)
 
+
+@pytest.fixture(scope="module")
+def _ellipsoid_s_copies():
+    """Fit on first use, after the function-scoped single-thread fixture runs."""
+    template = None
+
+    def fresh_result(particles) -> ModelResult:
+        nonlocal template
+        if template is None:
+            template = _analyze(particles).fit(30)
+        return deepcopy(template)
+
+    return fresh_result
 
 
 @pytest.fixture
-def res_ellipsoid_s(gal) -> ModelResult:
-    """Fixture to fit the model and return the ModelResult."""
-    return gal.fit(30)
+def res_ellipsoid_s(_ellipsoid_s_copies, tng_galaxy_data) -> ModelResult:
+    return _ellipsoid_s_copies(tng_galaxy_data)
+
+
+def test_fit_copies_are_independent(res_ellipsoid_s, _ellipsoid_s_copies, tng_galaxy_data):
+    first = res_ellipsoid_s
+    second = _ellipsoid_s_copies(tng_galaxy_data)
+    np.testing.assert_array_equal(first.cost, second.cost)
+    np.testing.assert_array_equal(first["a"], second["a"])
+    assert not np.shares_memory(first.get("data", 0), second.get("data", 0))
+    assert first.get("a", 0) is not second.get("a", 0)
+    assert first._opt_results[0] is not second._opt_results[0]
+    first.structure.parameters.fix_parameters(a=1.0)
+    assert "a" in second.structure.parameters
 
 
 class TestModelResultBehavior:
@@ -45,32 +66,31 @@ class TestModelResultBehavior:
         assert isinstance(dir(res_ellipsoid_s), list)
         assert isinstance(repr(res_ellipsoid_s), str)
         assert isinstance(len(res_ellipsoid_s), int)
-    
+
     def test_result_getitem(self, res_ellipsoid_s: ModelResult):
-        res_1 = res_ellipsoid_s[0,2,3,5]
+        res_1 = res_ellipsoid_s[0, 2, 3, 5]
         assert isinstance(res_1, ModelResult)
         with pytest.raises(TypeError):
-            res_ellipsoid_s[1,0.8]
+            res_ellipsoid_s[1, 0.8]
 
-        res_1 = res_ellipsoid_s[[0,2,3,5]]
+        res_1 = res_ellipsoid_s[[0, 2, 3, 5]]
         assert isinstance(res_1, ModelResult)
-        
+
         res_1 = res_ellipsoid_s["eps_ab"]
         assert isinstance(res_1, np.ndarray)
-        
+
         res_1 = res_ellipsoid_s["eps_ab_err"]
         assert isinstance(res_1, np.ndarray)
-        
+
         with pytest.raises(KeyError):
             res_ellipsoid_s["non_existent_key"]
-        
+
         res_1 = res_ellipsoid_s[5]
         res_1 = res_ellipsoid_s[-10]
-        
+
         res_1 = res_ellipsoid_s[np.ones(len(res_ellipsoid_s), dtype=bool)]
         assert isinstance(res_1, ModelResult)
-    
-    
+
     def test_ipython(self, res_ellipsoid_s: ModelResult):
         """Test ModelResult IPython display."""
         html = res_ellipsoid_s._repr_html_()
@@ -80,10 +100,10 @@ class TestModelResultBehavior:
         assert isinstance(text, str)
         assert "ModelResult" in text
         res_ellipsoid_s._ipython_key_completions_()
-    
+
     def test_attribute_access(self, res_ellipsoid_s: ModelResult):
-        res_ellipsoid_s.cost
-    
+        assert res_ellipsoid_s.cost.shape == (len(res_ellipsoid_s),)
+
     def test_head_and_tail(self, res_ellipsoid_s: ModelResult):
         head = res_ellipsoid_s.head(5)
         tail = res_ellipsoid_s.tail(5)
@@ -91,8 +111,6 @@ class TestModelResultBehavior:
         assert isinstance(tail, ModelResult)
         assert len(head) == 5
         assert len(tail) == 5
-        
-        
 
     def test_result_get(self, res_ellipsoid_s: ModelResult):
         """Test ModelResult get method."""
@@ -110,7 +128,6 @@ class TestModelResultBehavior:
         """Test ModelResult invalid attribute access."""
         with pytest.raises(AttributeError):
             _ = res_ellipsoid_s.non_existent_attribute
-
 
     def test_result_addition(self, res_ellipsoid_s: ModelResult):
         """Test addition of ModelResult objects."""
@@ -148,6 +165,7 @@ def test_model_result_generate_methods(res_ellipsoid_s: ModelResult):
     res_ellipsoid_s[15].generate_slice2D(n_bins=8)
     res_ellipsoid_s[20].generate_points(32)
 
+
 # --- Visualization and field tests ---
 def test_gal3d_field_and_visualization(gal: Gal3DAnalyzer, res_ellipsoid_s: ModelResult, out_dir):
     """Test Gal3DAnalyzer field methods and visualization."""
@@ -160,11 +178,10 @@ def test_gal3d_field_and_visualization(gal: Gal3DAnalyzer, res_ellipsoid_s: Mode
     gal.field.gradient_ray_n(10)
     gal.field.generate(2.1)
     gal.field.generate_by_f(1e7)
-    ellipsoid_s_model = ModelProjector.get_plugin('ProjectorLineIntegration')(res_ellipsoid_s)
-    box_lh_max = np.max(res_ellipsoid_s['a']) * 1.1
+    ellipsoid_s_model = ModelProjector.get_plugin("ProjectorLineIntegration")(res_ellipsoid_s)
+    box_lh_max = np.max(res_ellipsoid_s["a"]) * 1.1
     zoom_lh_max = box_lh_max / 4
-    
-    
+
     assert len(gal.density_source.pos) == len(gal.density_source.mass) == len(gal.density_source.hsm)
     # is finite and non infinite values
     assert np.isfinite(gal.density_source.pos).all()
@@ -175,7 +192,8 @@ def test_gal3d_field_and_visualization(gal: Gal3DAnalyzer, res_ellipsoid_s: Mode
 
     out = out_dir / "test_gal3d_field_and_visualization.png"
     fig = show_image_model_residual(
-        gal.density_source, ellipsoid_s_model,
+        gal.density_source,
+        ellipsoid_s_model,
         large_box_x_range=(-box_lh_max, box_lh_max),
         large_box_y_range=(-box_lh_max, box_lh_max),
         zoom_x_range=(-zoom_lh_max, zoom_lh_max),
@@ -186,9 +204,11 @@ def test_gal3d_field_and_visualization(gal: Gal3DAnalyzer, res_ellipsoid_s: Mode
         nlevels_large=0,
         nlevels_zoom=22,
         savefile=out,
-        render=True
+        render=True,
     )
+    assert fig.axes
     assert out.exists()
+
 
 def test_gal3d_analyzer_fit_single_radius(gal: Gal3DAnalyzer):
     """Test fitting with a single radius value."""
@@ -202,26 +222,30 @@ def test_bar_characterizer_plugin():
     """Test the Bar characterizer plugin availability."""
     assert Characterizer.get_plugin("Bar") is Bar
 
+
 def test_bar_measure(res_ellipsoid_s: ModelResult):
     """Test the measure method of the Bar characterizer plugin using ModelResult data."""
     bar = Bar(res_ellipsoid_s)
     result = bar.measure(other_keys=["sa"])
     assert result["flag"] == 1
 
+
 def test_disk_characterizer_plugin():
     """Test the Disk characterizer plugin availability."""
     assert Characterizer.get_plugin("Disk") is Disk
+
 
 def test_disk_measure(res_ellipsoid_s: ModelResult):
     """Test the measure method of the Disk characterizer plugin using ModelResult data."""
     disk = Disk(res_ellipsoid_s)
     result = disk.measure(other_keys=["sa"])
     assert result["flag"] == 1
-    
+
 
 def test_hdf5_model_io_plugin():
     """Test the HDF5ModelIO plugin availability."""
     assert ModelIO.get_plugin("HDF5ModelIO") is HDF5ModelIO
+
 
 def test_model_save_load_hdf5(res_ellipsoid_s: ModelResult, tmp_path):
     """Test saving and loading a ModelResult using HDF5ModelIO."""

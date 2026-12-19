@@ -6,10 +6,8 @@ from libc.string cimport memcpy
 
 import numpy as np
 
-from gal3d import config
-from .model_projector import ImageData
-
-
+include "../_threads.pxi"
+from .image import ImageData
 
 
 cdef extern from "render.hpp":
@@ -59,7 +57,6 @@ cdef extern from "render.hpp":
 
         vector[vector[float]] get_values() const
         const vector[float]& get_flat_values() const
-
 
 
 cdef class PyCubicSplineSmoothingKernel:
@@ -122,7 +119,7 @@ cdef class PyRenderImage:
     def __cinit__(self, double x_min, double x_max, double y_min, double y_max, int nx, int ny,
                   PyCubicSplineSmoothingKernel kernel, int subsample_nx, int subsample_ny, int numthreads = 1):
         self.cpp_image = new RenderImage(x_min, x_max, y_min, y_max, nx, ny,
-                                         kernel.cpp_kernel[0], subsample_nx, subsample_ny, numthreads)
+                                         kernel.cpp_kernel[0], subsample_nx, subsample_ny, checked_thread_count(numthreads))
 
     def __dealloc__(self):
         del self.cpp_image
@@ -167,11 +164,7 @@ cdef class PyRenderImage:
 
         x_range = (self.cpp_image.image_grid.xmin, self.cpp_image.image_grid.xmax)
         y_range = (self.cpp_image.image_grid.ymin, self.cpp_image.image_grid.ymax)
-        xs = np.linspace(x_range[0], x_range[1], nx + 1)
-        ys = np.linspace(y_range[0], y_range[1], ny + 1)
-        xs = 0.5 * (xs[:-1] + xs[1:])
-        ys = 0.5 * (ys[:-1] + ys[1:])
-        return ImageData(arr, xs, ys, tuple(x_range), tuple(y_range))
+        return ImageData.from_grid(arr, x_range, y_range)
 
 
 cdef class PyRenderImageFloat:
@@ -180,7 +173,7 @@ cdef class PyRenderImageFloat:
     def __cinit__(self, float x_min, float x_max, float y_min, float y_max, int nx, int ny,
                   PyCubicSplineSmoothingKernelFloat kernel, int subsample_nx, int subsample_ny, int numthreads = 1):
         self.cpp_image = new RenderImageFloat(x_min, x_max, y_min, y_max, nx, ny,
-                                              kernel.cpp_kernel[0], subsample_nx, subsample_ny, numthreads)
+                                              kernel.cpp_kernel[0], subsample_nx, subsample_ny, checked_thread_count(numthreads))
 
     def __dealloc__(self):
         del self.cpp_image
@@ -219,11 +212,7 @@ cdef class PyRenderImageFloat:
 
         x_range = (self.cpp_image.image_grid.xmin, self.cpp_image.image_grid.xmax)
         y_range = (self.cpp_image.image_grid.ymin, self.cpp_image.image_grid.ymax)
-        xs = np.linspace(x_range[0], x_range[1], nx + 1)
-        ys = np.linspace(y_range[0], y_range[1], ny + 1)
-        xs = 0.5 * (xs[:-1] + xs[1:])
-        ys = 0.5 * (ys[:-1] + ys[1:])
-        return ImageData(arr, xs, ys, tuple(x_range), tuple(y_range))
+        return ImageData.from_grid(arr, x_range, y_range)
 
 
 def get_kernel():
@@ -232,8 +221,8 @@ def get_kernel():
     else:
         return PyCubicSplineSmoothingKernelFloat()
 
-def get_render_image(x_min, x_max, y_min, y_max, nx, ny, kernel, subsample_nx, subsample_ny, 
-                    numthreads = config.general.number_of_threads):
+def get_render_image(x_min, x_max, y_min, y_max, nx, ny, kernel, subsample_nx, subsample_ny,
+                    numthreads=None):
     """
     Get a render image object for the specified parameters.
 
@@ -248,8 +237,10 @@ def get_render_image(x_min, x_max, y_min, y_max, nx, ny, kernel, subsample_nx, s
     subsample_nx, subsample_ny : int
         Subsampling resolution.
     numthreads : int
-        OpenMP thread count.
+        OpenMP thread count. Defaults to the current configuration.
     """
+    if numthreads is None:
+        numthreads = get_num_threads()
     if config.sph_render.render_double:
         return PyRenderImage(x_min, x_max, y_min, y_max, nx, ny, kernel, subsample_nx, subsample_ny, numthreads)
     else:

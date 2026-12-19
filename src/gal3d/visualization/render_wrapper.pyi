@@ -1,6 +1,6 @@
 import numpy as np
 
-from .show import ImageData
+from .image import ImageData
 
 class PyCubicSplineSmoothingKernel:
     def __call__(self, r: float) -> float: ...
@@ -33,5 +33,5 @@ def get_render_image(
     kernel: PyCubicSplineSmoothingKernel | PyCubicSplineSmoothingKernelFloat,
     subsample_nx: int,
     subsample_ny: int,
-    numthreads: int = ...,
+    numthreads: int | None = ...,
 ) -> PyRenderImage | PyRenderImageFloat: ...

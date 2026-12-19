@@ -49,6 +49,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from .image import pixel_centers
+
 if TYPE_CHECKING:
     from gal3d.density import DensitySource
 
@@ -202,10 +204,8 @@ class LOSIntegrator:
 
     def _build_pixel_grid(self) -> tuple[np.ndarray, np.ndarray]:
         """Return flattened pixel-centre x/y coordinates."""
-        x_edges = np.linspace(self.x_range[0], self.x_range[1], self.resolution + 1)
-        y_edges = np.linspace(self.y_range[0], self.y_range[1], self.resolution + 1)
-        x = 0.5 * (x_edges[:-1] + x_edges[1:])
-        y = 0.5 * (y_edges[:-1] + y_edges[1:])
+        x = pixel_centers(self.x_range, self.resolution)
+        y = pixel_centers(self.y_range, self.resolution)
         x_flat = np.tile(x, self.resolution)
         y_flat = np.repeat(y, self.resolution)
         return x_flat, y_flat

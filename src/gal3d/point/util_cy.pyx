@@ -15,14 +15,11 @@ cimport numpy as np
 from libc.math cimport sqrt
 from cython.parallel import prange
 
-from gal3d import config
+include "../_threads.pxi"
 
 ctypedef fused DTYPE_t:
     np.float32_t
     np.float64_t
-
-cdef int get_num_threads():
-    return config.general.number_of_threads
 
 # Geometric centroid
 cpdef np.ndarray centroid(np.ndarray[DTYPE_t, ndim=2] pos):

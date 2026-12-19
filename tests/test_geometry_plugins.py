@@ -3,11 +3,11 @@ import importlib
 import numpy as np
 import pytest
 
-from gal3d.configuration import config
-from gal3d.shape.geometry_plugins import Ellipsoid, Ellipsoid_S
-import gal3d.shape.geometry_plugins as geometry_plugins
 import gal3d.shape.geometry_plugins.ellipsoid as ellipsoid_module
 import gal3d.shape.geometry_plugins.ellipsoid_s as ellipsoid_s_module
+from gal3d.configuration import config
+from gal3d.shape import geometry_plugins
+from gal3d.shape.geometry_plugins import Ellipsoid, Ellipsoid_S
 
 
 def surface_points(a=2.0, eps_ab=0.25, eps_bc=1.0 / 3.0):
@@ -97,12 +97,17 @@ class TestEllipsoidSPlugin:
         quick_value, quick_radius = Ellipsoid_S.quick_call(2.0, 0.25, 1.0 / 3.0, 1.0, 1.0, 1.0, points)
         np.testing.assert_allclose(quick_value, np.ones(3), atol=1e-10)
         assert quick_radius.shape == (3,)
-        np.testing.assert_allclose(Ellipsoid_S.quick_f_ray_d(2.0, 0.25, 1.0 / 3.0, 1.0, 1.0, 1.0, points)[0], np.ones(3), atol=1e-10)
+        np.testing.assert_allclose(
+            Ellipsoid_S.quick_f_ray_d(2.0, 0.25, 1.0 / 3.0, 1.0, 1.0, 1.0, points)[0], np.ones(3), atol=1e-10
+        )
         assert Ellipsoid_S.quick_ray_dist(2.0, 0.25, 1.0 / 3.0, 1.0, 1.0, 1.0, points)[0].shape == (3,)
         assert Ellipsoid_S.quick_area_factor(2.0, 0.25, 1.0 / 3.0, 1.0, 1.0, 1.0, points).shape == (3,)
         line_start = np.array([[-3.0, 0.0, 0.0]])
         line_end = np.array([[3.0, 0.0, 0.0]])
-        assert Ellipsoid_S.quick_line_intersect(2.0, 0.25, 1.0 / 3.0, 1.0, 1.0, 1.0, line_start, line_end).shape == (1, 2)
+        assert Ellipsoid_S.quick_line_intersect(2.0, 0.25, 1.0 / 3.0, 1.0, 1.0, 1.0, line_start, line_end).shape == (
+            1,
+            2,
+        )
         assert len(Ellipsoid_S.quick_jacobian(2.0, 1.5, 1.0, 1.0, 1.0, 1.0, points)) == 9
 
         assert Ellipsoid_S.default_parameters()["sa"] == 1.0
@@ -143,3 +148,46 @@ class TestEllipsoidSPlugin:
         assert ellipsoid_s_module.b({"c": 1.0, "eps_bc": 0.5}) == pytest.approx(2.0)
         assert ellipsoid_s_module.c({"a": 2.0, "eps_ac": 0.5}) == pytest.approx(1.0)
         assert ellipsoid_s_module.a({"c": 1.0, "eps_ac": 0.5}) == pytest.approx(2.0)
+
+
+def test_axis_contract_is_identical_but_shape_correction_is_specific():
+    ellipsoid = Ellipsoid.default_parameters()
+    shaped = Ellipsoid_S.default_parameters()
+    assert Ellipsoid.PN == ("a", "eps_ab", "eps_bc")
+    assert Ellipsoid_S.PN == (*Ellipsoid.PN, "sa", "sb", "sc")
+    assert Ellipsoid.LB is not Ellipsoid_S.LB
+    assert Ellipsoid.UB is not Ellipsoid_S.UB
+    for key in Ellipsoid.PN:
+        assert ellipsoid[key] == shaped[key]
+        assert (ellipsoid[key].lb, ellipsoid[key].ub) == (shaped[key].lb, shaped[key].ub)
+    for key in ("eps_ab", "eps_bc"):
+        ellipsoid[key].err = shaped[key].err = 0.03
+    for key in ("a", "b", "c", "eps_ac", "T", "eps_ac_err", "T_err"):
+        assert ellipsoid[key] == shaped[key]
+    points = np.random.default_rng(42).normal(size=(3, 50))
+    assert Ellipsoid_S.estimate_parameters(points) == {
+        **Ellipsoid.estimate_parameters(points),
+        "sa": 1.0,
+        "sb": 1.0,
+        "sc": 1.0,
+    }
+    assert ellipsoid_module.eps_ac_s is not ellipsoid_s_module.eps_ac_s
+
+    shared = ("eps_ab", "eps_bc", "eps_ac", "T", "b", "c", "a", "eps_ac_err", "T_err")
+    for plugin in (Ellipsoid, Ellipsoid_S):
+        assert tuple(plugin.derived_param_funcs()) == (*shared, "eps_ac_s")
+    for key in shared:
+        assert Ellipsoid.derived_param_funcs()[key] is Ellipsoid_S.derived_param_funcs()[key]
+
+
+@pytest.mark.parametrize("plugin", [Ellipsoid, Ellipsoid_S])
+def test_constraints_supply_axis_values_without_adding_free_dimensions(plugin):
+    params = plugin.default_parameters()
+    params.fix_parameters(eps_ab=0.4)
+    params.add_equal_constraints(eps_bc=lambda p: 0.5 * p["eps_ab"])
+    assert "eps_ab" not in params
+    assert "eps_bc" not in params
+    assert params["b"] == pytest.approx(1.8)
+    assert params["c"] == pytest.approx(1.44)
+    assert params["eps_ac"] == pytest.approx(0.52)
+    assert params["T"] == pytest.approx((9 - 1.8**2) / (9 - 1.44**2))

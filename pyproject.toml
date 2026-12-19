@@ -11,8 +11,8 @@ license = "MIT"
 license-files = ["LICENSE"]
 requires-python = ">=3.10"
 dependencies = [
-    "numpy>=2", #but recomend > 2;    1.26 for python 3.9-3.12.; 2.02: 3.9-3.12; 2.2.0: 3.10-3.13.; 2.3.0: 3.11-3.13.
-    "scipy",        # >1.16.0 ?
+    "numpy>=2",
+    "scipy",
     "tqdm",
     "matplotlib",
     "h5py",
@@ -55,7 +55,7 @@ version = {attr = "gal3d.__version__"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-"gal3d" = ["*.pyi"]
+"gal3d" = ["py.typed", "*.pyi"]
 
 
 
@@ -96,11 +96,7 @@ dev = [
 [tool.ruff]
 line-length = 120
 target-version = "py310"
-fix = true
-exclude = [
-    "tests/",
-    "docs/"
-]
+include = ["src/gal3d/**/*.py", "src/gal3d/**/*.pyi", "tests/**/*.py", ".tools/*.py", "setup.py"]
 
 [tool.ruff.format]
 # Enable reformatting of code snippets in docstrings.
@@ -142,8 +138,6 @@ ignore = [
     "E741",
     # allow module import not at top of file, important for notebooks, cyclic imports
     "E402",
-    # allow use (X,Y) in isinstance call
-    "UP038",
 ]
 
 [tool.ruff.lint.isort]

@@ -9,11 +9,13 @@ import time
 from abc import abstractmethod
 from typing import TYPE_CHECKING, Any, Literal, Union
 
+import numpy as np
+
 from gal3d.plugin import PluginBase, PluginManager
 
 from .optimizer import OptimizeResult
 from .parameter import Parameters
-from .result import ModelResult
+from .result import _DEFAULT_INFO_KEYS, _DEFAULT_RESULT_KEYS, ModelResult
 
 if TYPE_CHECKING:
     from gal3d.shape import Structure3D, StructureCore
@@ -90,8 +92,8 @@ class ModelIOBase(PluginBase):
         cls,
         model: ModelResult,
         filename: str,
-        info_keys: tuple[str, ...] = ("parameter",),
-        result_keys: tuple[str, ...] = ("cost", "success", "n_fun_evals", "n_iterations"),
+        info_keys: tuple[str, ...] = _DEFAULT_INFO_KEYS,
+        result_keys: tuple[str, ...] = _DEFAULT_RESULT_KEYS,
         metadata: dict[str, Any] | None = None,
         overwrite: bool = False,
         **kwargs: Any,
@@ -177,31 +179,39 @@ class ModelIOBase(PluginBase):
 
         start_time = time.time()
 
-        if structure is None:
-            metadata = cls._load_metadata_from_file(
-                filename, keys=["coordinate_name", "geometry_name", "error_method_name", "error_func_name"], **kwargs
-            )
-            if metadata.get("error_method_name") is None or metadata.get("error_func_name") is None:
-                structure = StructureCore(coordinate=metadata["coordinate_name"], geometry=metadata["geometry_name"])
-            else:
-                structure = Structure3D(
-                    coordinate=metadata["coordinate_name"],
-                    geometry=metadata["geometry_name"],
-                    error_method=metadata["error_method_name"],
-                    error_func=metadata["error_func_name"],
-                )
+        keys = ["coordinate_name", "geometry_name", "error_method_name", "error_func_name"] if structure is None else []
+        metadata, param_sets, opt_results = cls._read_model(filename, keys, **kwargs)
 
-        param_sets = cls._load_parameters_from_file(filename, **kwargs)
+        if structure is not None:
+            for param_set in param_sets:
+                param_set.restore_missing_constraints(structure.parameters)
+        elif metadata.get("error_method_name") is None or metadata.get("error_func_name") is None:
+            structure = StructureCore(coordinate=metadata["coordinate_name"], geometry=metadata["geometry_name"])
+        else:
+            structure = Structure3D(
+                coordinate=metadata["coordinate_name"],
+                geometry=metadata["geometry_name"],
+                error_method=metadata["error_method_name"],
+                error_func=metadata["error_func_name"],
+            )
+
+        derived_funcs = structure.derived_param_funcs()
         for param_set in param_sets:
-            param_set.add_derived(structure.derived_param_funcs())
-        opt_results = cls._load_opt_from_file(filename, **kwargs)
-        result = ModelResult(structure=structure, optimize_result=opt_results[0], parameters=param_sets[0])
-        # Replace the lists with all loaded data
-        result._param_sets = param_sets
-        result._opt_results = opt_results
+            param_set.add_derived(derived_funcs)
+        result = ModelResult._from_rows(structure, param_sets, opt_results)
         elapsed = time.time() - start_time
         logger.debug("Model loaded from %s in %.2f seconds (n: %d)", filename, elapsed, len(param_sets))
         return result
+
+    @classmethod
+    def _read_model(
+        cls, filename: str, metadata_keys: list[str], /, **kwargs: Any
+    ) -> tuple[MetaDataDict, list[Parameters], list[OptimizeResult]]:
+        """Read raw model data. Plugins can batch these reads to share one open file."""
+        metadata = (
+            cls._load_metadata_from_file(filename, keys=metadata_keys, **kwargs) if metadata_keys else MetaDataDict()
+        )
+        return metadata, cls._load_parameters_from_file(filename, **kwargs), cls._load_opt_from_file(filename, **kwargs)
 
     @classmethod
     def load_columns(cls, filename: str, param_keys: list[str] | None = None, **kwargs: Any) -> dict[str, Any]:
@@ -355,17 +365,17 @@ class ModelIOBase(PluginBase):
             The extracted metadata.
         """
         meta_data: MetaDataDict = MetaDataDict(
-            coordinate_name=model._structure._coordinate_name,
-            geometry_name=model._structure._geometry_name,
-            error_method_name=getattr(model._structure, "_error_method_name", None),
-            error_func_name=getattr(model._structure, "_error_func_name", None),
+            coordinate_name=model.structure.coordinate_name,
+            geometry_name=model.structure.geometry_name,
+            error_method_name=getattr(model.structure, "error_method_name", None),
+            error_func_name=getattr(model.structure, "error_func_name", None),
         )
-        meta_data["model_count"] = len(model._param_sets)
+        meta_data["model_count"] = len(model)
         return meta_data
 
     @classmethod
     def _extract_parameters_from_model(
-        cls, model: ModelResult, info_keys: tuple[str, ...] = ("parameter",)
+        cls, model: ModelResult, info_keys: tuple[str, ...] = _DEFAULT_INFO_KEYS
     ) -> dict[str, Any]:
         """
         Extract parameters from the model.
@@ -382,22 +392,31 @@ class ModelIOBase(PluginBase):
         dict[str, Any]
             The extracted parameters and info.
         """
-        param_data = {}
-        param_names = list(model.keys())
-        for i in param_names:
-            param_data[i] = model[i]
-            param_data[f"{i}_lb"] = model[f"{i}_lb"]
-            param_data[f"{i}_ub"] = model[f"{i}_ub"]
-            param_data[f"{i}_err"] = model[f"{i}_err"]
+        # Persist the same complete snapshots used by model[index]. Equality
+        # rules become values with equal bounds in the existing column format.
+        rows = [
+            row.structure_parameters if isinstance(row, Parameters) and row.constraint_keys() else row
+            for row in model._param_sets
+        ]
+        param_names = list(rows[0]) if rows else []
+        param_data: dict[str, Any] = {}
+        for name in param_names:
+            column = [row[name] for row in rows]
+            param_data[name] = np.asarray(column)
+            for field in ("lb", "ub", "err"):
+                param_data[f"{name}_{field}"] = np.asarray([getattr(value, field) for value in column])
 
         info_names = []
-        for i in info_keys:
+        for name in info_keys:
             try:
-                info = [param_set.get_info(i) for param_set in model._param_sets]
-                param_data[i] = info
-                info_names.append(i)
-            except KeyError:
-                logger.warning("Info key '%s' not found in full parameter sets.", i)
+                info = [param_set.get_info(name) for param_set in model._param_sets]
+            except (KeyError, AttributeError):
+                logger.warning("Info key '%s' not found in full parameter sets.", name)
+                continue
+            if name in param_data or name in {"param_names", "info_names"}:
+                raise ValueError(f"Info key '{name}' conflicts with an existing model column.")
+            param_data[name] = info
+            info_names.append(name)
 
         param_data["param_names"] = param_names
         param_data["info_names"] = info_names
@@ -405,7 +424,7 @@ class ModelIOBase(PluginBase):
 
     @classmethod
     def _extract_opt_from_model(
-        cls, model: ModelResult, result_keys: tuple[str, ...] = ("cost", "success", "n_fun_evals", "n_iterations")
+        cls, model: ModelResult, result_keys: tuple[str, ...] = _DEFAULT_RESULT_KEYS
     ) -> dict[str, Any]:
         """
         Extract optimization results from the model.
@@ -426,7 +445,7 @@ class ModelIOBase(PluginBase):
         result_names: list[str] = []
 
         for key in result_keys:
-            column = []
+            column: list[Any] = []
             for i, opt_result in enumerate(model._opt_results):
                 if key not in opt_result:
                     logger.debug("Result key '%s' not found in optimization result %d.", key, i)
@@ -445,8 +464,8 @@ class ModelIOBase(PluginBase):
     def extract_data_from_model(
         cls,
         model: ModelResult,
-        info_keys: tuple[str, ...] = ("parameter",),
-        result_keys: tuple[str, ...] = ("cost", "success", "n_fun_evals", "n_iterations"),
+        info_keys: tuple[str, ...] = _DEFAULT_INFO_KEYS,
+        result_keys: tuple[str, ...] = _DEFAULT_RESULT_KEYS,
     ) -> dict[Literal["meta", "parameters", "opt_info"], dict[str, Any] | MetaDataDict]:
         """
         Extract all relevant data from a ModelResult for saving or management.

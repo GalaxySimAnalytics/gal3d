@@ -1,7 +1,8 @@
-recursive-include src *.py *.pyx *.pyi *.c *.h *.cpp *.hpp
+recursive-include src *.py *.pyx *.pxi *.pyi *.c *.h *.cpp *.hpp
+include src/gal3d/py.typed
+recursive-include .tools *.py
 recursive-include tests *.py
-recursive-include docs *.rst *.py
-include docs/Makefile
+recursive-include docs *.md
 include pyproject.toml
 include README.md
 include README_cn.md

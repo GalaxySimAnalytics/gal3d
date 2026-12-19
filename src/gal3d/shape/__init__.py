@@ -5,14 +5,20 @@ Module for defining and manipulating 3D shapes.
 
 import logging
 from collections.abc import Callable, Sequence
+from copy import copy
 from types import MethodType
 from typing import TYPE_CHECKING, Any, Union
+
+try:
+    from typing import Self  # type: ignore[attr-defined]
+except ImportError:
+    from typing_extensions import Self
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from gal3d.field.spherical_field.spherical_vector import fibonacci_sampling
 from gal3d.optimization.optimizer import Optimizer, OptimizerBase
+from gal3d.util.array_operate import fibonacci_sampling
 from gal3d.util.func_signature import func_required_key
 
 from .coordinate import Coordinate, CoordinateBase
@@ -78,32 +84,22 @@ class StructureCore:
         derived_funcs.update(self._geometry.derived_param_funcs())
         return derived_funcs
 
-    def copy(self) -> "StructureCore":
-        """
-        Create a deep copy of the StructureCore instance.
+    def copy(self) -> Self:
+        """Preserve the concrete structure and copy its parameters independently."""
+        clone = copy(self)
+        clone.parameters = self.parameters.copy()
+        return clone
 
-        Returns
-        -------
-        StructureCore
-            A new StructureCore instance with the same coordinate, geometry, and parameters.
-        """
-        new_instance = StructureCore(coordinate=self._coordinate, geometry=self._geometry)
-        new_instance.parameters = self.parameters.copy()
-        return new_instance
-
-    def __repr__(self):
-        """
-        Return string representation of StructureCore.
-
-        Returns
-        -------
-        str
-            Human-readable string of the coordinate and geometry.
-        """
+    def _component_repr(self) -> str:
+        """Render both components with all parameter values, including fixed ones."""
+        params = self.parameters.structure_parameters
         indent = "      "
-        coor_repr = repr(self._coordinate(**self.parameters)).replace("\n", "\n" + indent)
-        geom_repr = repr(self._geometry(**self.parameters)).replace("\n", "\n" + indent)
-        return f"<{self.__class__.__name__}|\n   Coord : {coor_repr}\n   Geom  : {geom_repr}\n|>"
+        coordinate = repr(self._coordinate(**params)).replace("\n", "\n" + indent)
+        geometry = repr(self._geometry(**params)).replace("\n", "\n" + indent)
+        return f"   Coord : {coordinate}\n   Geom  : {geometry}"
+
+    def __repr__(self) -> str:
+        return f"<{self.__class__.__name__}|\n{self._component_repr()}\n|>"
 
     def _latex_str_(self):
         coord_pa = {k: self.parameters[k] for k in self._coordinate.PN}
@@ -214,9 +210,14 @@ class StructureCore:
         **kwargs : dict
             Keyword arguments for parameters.
         """
-        self.parameters = self.parameters + self.create_parameters(*args, **kwargs)
+        incoming = self.create_parameters(*args, **kwargs)
+        # Model rows include evaluated constraints. Keep the existing rules
+        # authoritative and never add those values to the free solver vector.
+        for name in self.parameters.constraint_keys():
+            incoming.pop(name, None)
+        self.parameters = self.parameters + incoming
 
-    def clone_with_parameters(self: "StructureCore", *args: Any, **kwargs: Any) -> "StructureCore":
+    def clone_with_parameters(self, *args: Any, **kwargs: Any) -> Self:
         """
         Create a new StructureCore with given parameters.
 
@@ -298,8 +299,7 @@ class StructureCore:
             coord_pa = self._coordinate.create_parameters(**kwargs)
             geoty_pa = self._geometry.create_parameters(**kwargs)
         else:
-            coord_pa = self.parameters.structure_parameters
-            geoty_pa = self.parameters.structure_parameters
+            coord_pa = geoty_pa = self.parameters.structure_parameters
 
         return coord_pa, geoty_pa
 
@@ -959,6 +959,16 @@ class StructureError:
         )
         self._error_method_name = self._error_method.__name__
 
+    @property
+    def error_func_name(self) -> str:
+        """Error function identifier used in saved models."""
+        return self._error_func_name
+
+    @property
+    def error_method_name(self) -> str:
+        """Error evaluation method identifier used in saved models."""
+        return self._error_method_name
+
     def is_equal(self, other: "StructureError") -> bool:
         """
         Check equality with another StructureError.
@@ -997,18 +1007,23 @@ class StructureError:
             "error_method": list(cls._compute_error_method.keys()),
         }
 
-    def copy(self) -> "StructureError":
-        """
-        Create a deep copy of the StructureError instance.
+    def _copy_error_state_to(self, target: "StructureError") -> None:
+        """Rebind only our own callbacks, retaining external receivers and registered aliases."""
 
-        Returns
-        -------
-        StructureError
-            A new StructureError instance with the same error function and method.
-        """
-        new_instance = StructureError(error_func=self._error_func, error_method=self._error_method)
-        new_instance.use_ln_error = self.use_ln_error
-        return new_instance
+        def rebind(callback: Callable) -> Callable:
+            if isinstance(callback, MethodType) and callback.__self__ is self:
+                return MethodType(callback.__func__, target)
+            return callback
+
+        target._error_func = rebind(self._error_func)
+        target._error_method = rebind(self._error_method)
+        target._error_params = self._error_params.copy()
+
+    def copy(self) -> Self:
+        """Preserve the concrete error evaluator and bind its callbacks to the copy."""
+        clone = copy(self)
+        self._copy_error_state_to(clone)
+        return clone
 
     def _latex_str_(self) -> str:
         """
@@ -1084,6 +1099,21 @@ class Structure3D(StructureCore, StructureError):
         StructureCore.__init__(self, coordinate, geometry)
         StructureError.__init__(self, error_func, error_method)
 
+    def prepare_fit(self, *, geometry: str | None = None) -> tuple[Callable, "Parameters"]:
+        """Return the objective and independent working parameters for one fit.
+
+        A preliminary geometry starts from its own defaults and inherits only
+        shared bounds and equality constraints. Its objective must evaluate
+        that geometry with the same coordinate system and error definitions.
+        """
+        if geometry is None:
+            return self._error_method, self.parameters.new()
+
+        preliminary = Structure3D(self._coordinate, geometry, self.error_func_name, self.error_method_name)
+        params = preliminary.parameters.new()
+        params.inherit_constraints(self.parameters)
+        return preliminary._error_method, params
+
     def fit(self, pos: np.ndarray, optimizer: None | OptimizerBase = None, estimate: bool = True) -> "ModelResult":
         """
         Fit the structure to the given positions.
@@ -1103,7 +1133,7 @@ class Structure3D(StructureCore, StructureError):
             else:
                 optimizer = Optimizer.get_plugin(name="OptimizerScipy")(algorithm="Powell")
 
-        parameters_set = self.parameters.new()
+        objective, parameters_set = self.prepare_fit()
 
         if estimate:
             estimate_params = self.estimate_parameters(pos)
@@ -1111,7 +1141,7 @@ class Structure3D(StructureCore, StructureError):
             parameters_set.set_value(**filtered_estimate_params)
             parameters_set.clip_to_bounds()
 
-        op_res = optimizer.fit(self._error_method, parameters_set, func_kwargs={"pos": pos})
+        op_res = optimizer.fit(objective, parameters_set, func_kwargs={"pos": pos})
         for i, j in op_res.params.items():
             parameters_set[i] = j
 
@@ -1130,47 +1160,16 @@ class Structure3D(StructureCore, StructureError):
         """
         return StructureCore.available_options() | StructureError.available_options()
 
-    def copy(self) -> "Structure3D":
-        """
-        Create a deep copy of the Structure3D instance.
+    def copy(self) -> Self:
+        """Copy the structure with independent parameters and locally bound error callbacks."""
+        clone = super().copy()
+        self._copy_error_state_to(clone)
+        return clone
 
-        Returns
-        -------
-        Structure3D
-            A new Structure3D instance with the same coordinate, geometry,
-            error function, error method, and parameters.
-        """
-        new_instance = Structure3D(
-            coordinate=self._coordinate,
-            geometry=self._geometry,
-            error_func=self._error_func,
-            error_method=self._error_method,
-        )
-        new_instance.parameters = self.parameters.copy()
-        new_instance.use_ln_error = self.use_ln_error
-        return new_instance
-
-    def __repr__(self):
-        """
-        Return string representation of Structure3D.
-
-        Returns
-        -------
-        str
-            Human-readable string of the coordinate and geometry.
-        """
-        coor_repr = repr(self._coordinate(**self.parameters))
-        geom_repr = repr(self._geometry(**self.parameters))
-        # indent continuation lines of nested reprs
-        indent = "      "
-        coor_repr_indented = coor_repr.replace("\n", "\n" + indent)
-        geom_repr_indented = geom_repr.replace("\n", "\n" + indent)
+    def __repr__(self) -> str:
         return (
-            f"<{self.__class__.__name__}|\n"
-            f"   Coord : {coor_repr_indented}\n"
-            f"   Geom  : {geom_repr_indented}\n"
-            f"   Error : {self._error_func_name} / {self._error_method_name}\n"
-            f"|>"
+            f"<{self.__class__.__name__}|\n{self._component_repr()}\n"
+            f"   Error : {self.error_func_name} / {self.error_method_name}\n|>"
         )
 
     def _latex_str_(self):

@@ -10,7 +10,7 @@ from gal3d.util.array_operate import Auto3DShape
 if TYPE_CHECKING:
     from gal3d.model_workflow.fit_workflow import FitWorkflowBase
     from gal3d.optimization.result import ModelResult
-    from gal3d.visualization.show import ImageData
+    from gal3d.visualization.image import ImageData
 
 
 class DensitySource(Auto3DShape):
@@ -133,8 +133,8 @@ class DensitySource(Auto3DShape):
         gal3d.visualization.los_integr.LOSIntegrator :
             The underlying adaptive integrator.
         """
+        from gal3d.visualization.image import ImageData
         from gal3d.visualization.los_integr import LOSIntegrator
-        from gal3d.visualization.show import ImageData
 
         im_value = LOSIntegrator(
             source=self,
@@ -149,11 +149,7 @@ class DensitySource(Auto3DShape):
             atol=atol,
         ).run()
 
-        xs = np.linspace(x_range[0], x_range[1], resolution + 1)
-        ys = np.linspace(y_range[0], y_range[1], resolution + 1)
-        xs = 0.5 * (xs[:-1] + xs[1:])
-        ys = 0.5 * (ys[:-1] + ys[1:])
-        return ImageData(im_value, xs=xs, ys=ys, xrange=x_range, yrange=y_range)
+        return ImageData.from_grid(im_value, x_range, y_range)
 
     @classmethod
     def available_shape_workflows(cls) -> list[str]:

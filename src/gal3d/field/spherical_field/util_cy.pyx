@@ -6,26 +6,23 @@
 import numpy as np
 
 cimport numpy as np
-from libc.math cimport cos, pi, sin, sqrt
+from libc.math cimport sqrt
 
 import cython
 from cython.parallel import prange
 
-from gal3d import config
+include "../../_threads.pxi"
 
 # Import dependencies
 from ...point.util import abc_vect
 from ...util.array_operate_cy import (
     Matmul,
+    fibonacci_sampling,
     trans_to_Cartesian_coordinates,
     trans_to_Spherical_coordinates,
     unit_vector3d,
     vector_length3d,
 )
-
-# For OpenMP configuration
-cdef int get_num_threads():
-    return config.general.number_of_threads
 
 # Define numpy data types
 DTYPE = np.float64
@@ -39,35 +36,6 @@ __all__ = [
     'unit_vector3d',
     'Matmul',
 ]
-
-def fibonacci_sampling(int Num_sampling=256):
-    """
-    Generate points using Fibonacci sphere sampling
-    
-    Parameters:
-        Num_sampling: int, default 256,
-            the number of points
-
-    Return: [x,y,z],[r,phi,theta]
-    """
-    cdef:
-        double Golden_Ratio = (sqrt(5) + 1) / 2 - 1
-        np.ndarray[DTYPE_t, ndim=2] sampling_pos = np.zeros((Num_sampling, 3), dtype=DTYPE)
-        int n, i
-        double term, z
-    cdef int num_threads = get_num_threads()
-    # Parallelize the point generation
-    for n in prange(Num_sampling, nogil=True, num_threads=num_threads):
-        i = n + 1
-        z = (2.0 * i - 1.0) / Num_sampling - 1.0
-        term = 1.0 - (z ** 2)
-        sampling_pos[n, 0] = sqrt(term) * cos(2.0 * pi * i * Golden_Ratio)
-        sampling_pos[n, 1] = sqrt(term) * sin(2.0 * pi * i * Golden_Ratio)
-        sampling_pos[n, 2] = z
-    
-    # Convert to spherical coordinates
-    cdef np.ndarray[DTYPE_t, ndim=2] sampling_sphere_coor = trans_to_Spherical_coordinates(sampling_pos)
-    return sampling_pos, sampling_sphere_coor
 
 def iso_profile_by_moi(
     np.ndarray[DTYPE_t, ndim=2] points,
@@ -89,8 +57,6 @@ def iso_profile_by_moi(
         np.ndarray[DTYPE_t, ndim=2] abc, rota, new_pos
         np.ndarray[np.uint8_t, ndim=1] sel1, sel2
 
-    #cdef int num_threads = get_num_threads()
-    
     for i in range(pas.shape[1]):
         result = abc_vect(points, pas[:, i])
         abc = result[0]

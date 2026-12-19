@@ -10,7 +10,7 @@ from libc.math cimport sqrt
 import cython
 from cython.parallel import prange
 
-from gal3d import config
+include "../../_threads.pxi"
 
 from ...util.array_operate import unit_vector3d, vector_length3d
 
@@ -18,9 +18,6 @@ np.import_array()
 
 ctypedef np.float64_t DTYPE_t
 
-
-cdef int get_num_threads():
-    return config.general.number_of_threads
 
 cdef int get_ray_method():
     return config.ellipsoid_s.DistIteration.value
@@ -108,8 +105,6 @@ def IntersectRaysEllipsoid_S(double a, double b, double c, double Sa, double Sb,
                                  &pos[0,0], n, maxIterations,
                                  &tarpos[0,0], &result[0], &r[0], method, num_threads)
     return tarpos, result, r
-
-
 
 
 cdef extern from "ellipsoid_s.h":

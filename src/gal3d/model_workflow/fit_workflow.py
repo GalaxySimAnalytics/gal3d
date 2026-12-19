@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING, Any, TypeAlias, Union
 
 from tqdm import tqdm
 
-from gal3d.optimization.result import EmptyModelResult, ModelResult
+from gal3d.optimization.result import EmptyModelResult, ModelResult, combine_results as _combine_results
 from gal3d.plugin import PluginBase, PluginManager
 from gal3d.util.errors import FitDataError
 
@@ -185,9 +185,7 @@ class FitWorkflowBase(PluginBase):
         if pending_skips:
             _flush_pending(pbar)
 
-        if results:
-            return sum(results[1:], results[0])
-        return EmptyModelResult()
+        return _combine_results(results)
 
 
 class FitWorkflow(PluginManager[FitWorkflowBase]):
@@ -231,12 +229,10 @@ class FitWorkflow(PluginManager[FitWorkflowBase]):
         TypeError
             If no valid workflow is found for the object.
         """
-        cls.available_plugins()
-
         if isinstance(obj, str):
             return cls.get_plugin(obj)()
 
-        for wf_cls in cls._plugins.values():
+        for wf_cls in cls.all_plugins().values():
             if wf_cls.condition(obj):
                 return wf_cls()
         raise TypeError("No valid workflow found for input object.")

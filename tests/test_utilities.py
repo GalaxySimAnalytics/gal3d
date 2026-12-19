@@ -101,6 +101,7 @@ class TestCacheDict:
 class TestFunctionSignature:
     def test_signature_filters_required_optional_args_and_kwargs(self):
         """Test that MySignature can filter required positional, required keyword, and optional parameters."""
+
         def sample(a, /, b, c=3, *args, d, e=5, **kwargs):
             return a, b, c, args, d, e, kwargs
 
@@ -115,6 +116,7 @@ class TestFunctionSignature:
 
     def test_signature_validation_and_dict_update(self):
         """Test that MySignature validates parameters and update_dict_value correctly updates dictionaries."""
+
         def sample(a, b=2):
             return a + b
 
@@ -134,6 +136,7 @@ class TestFunctionSignature:
 
     def test_signature_error_paths_return_documented_exceptions(self):
         """Test that MySignature correctly handles error paths and raises documented exceptions."""
+
         class BrokenSignature(MySignature):
             @property
             def parameters(self):
@@ -141,7 +144,7 @@ class TestFunctionSignature:
 
         broken = BrokenSignature()
         with pytest.raises(ValueError, match="Failed to retrieve"):
-            broken.params
+            _ = broken.params
         assert broken.kwargs is False
         assert broken.args is False
 
@@ -187,6 +190,7 @@ class TestDecorators:
 
     def test_deprecation_and_development_warning_variants(self):
         """Test that deprecated and development_warning decorators correctly issue warnings with custom messages."""
+
         @deprecated
         def old(value):
             return value + 1
@@ -266,14 +270,17 @@ class TestThreadOptimizer:
         assert seen_threads == [1, 2]
 
         optimizer = ThreadOptimizer(set_threads)
-        assert optimizer.optimize(
-            min_threads=1,
-            max_threads=1,
-            test_function=test_function,
-            iterations=1,
-            progress_bar=False,
-            print_result=False,
-        ) == 1
+        assert (
+            optimizer.optimize(
+                min_threads=1,
+                max_threads=1,
+                test_function=test_function,
+                iterations=1,
+                progress_bar=False,
+                print_result=False,
+            )
+            == 1
+        )
 
     def test_benchmark_progress_early_stop_and_printing(self, monkeypatch, capsys):
         """Test that _run_benchmarks correctly handles progress bar, early stopping, and result printing."""

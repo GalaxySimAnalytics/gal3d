@@ -3,11 +3,8 @@ import numpy as np
 cimport numpy as np
 from cython.parallel import prange
 
-from gal3d import config
+include "../../_threads.pxi"
 
-
-cdef int get_num_threads():
-    return config.general.number_of_threads
 
 cdef extern from "sph_density.h":
     double calc_sph_density(

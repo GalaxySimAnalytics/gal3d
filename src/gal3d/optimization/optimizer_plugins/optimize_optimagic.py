@@ -76,11 +76,6 @@ class OptimizerOptimagic(OptimizerBase):
     optimagic is a Python package for numerical optimization.
     """
 
-    def __init__(self, algorithm: str, algo_options: dict | None = None):
-        if algo_options is None:
-            algo_options = {}
-        super().__init__(algorithm, algo_options)
-
     def fitting(
         self,
         fun: Callable,
@@ -91,15 +86,11 @@ class OptimizerOptimagic(OptimizerBase):
         param_names: list[str] | None = None,
         **kwargs: Any,
     ) -> OptimizeResult:
-        func_args = func_args or ()
-        func_kwargs = func_kwargs or {}
+        objective = self.bind_objective(fun, func_args, func_kwargs)
         start_params = np.asarray(x0)
 
-        def fn(x):
-            return fun(x, *func_args, **func_kwargs)
-
         om_result = om.minimize(
-            fun=fn,
+            fun=objective,
             params=start_params,
             algorithm=self.algo_name,
             bounds=bounds,

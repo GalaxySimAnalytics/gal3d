@@ -3,10 +3,9 @@ import importlib
 import numpy as np
 import pytest
 
+from gal3d.shape import coordinate_plugins
 from gal3d.shape.coordinate_plugins import EulerShift, RotateOnly, ShiftEuler, ShiftOnly
 from gal3d.shape.coordinate_plugins._rotation_eular_util import EulerAngles
-import gal3d.shape.coordinate_plugins as coordinate_plugins
-
 
 
 class TestCoordinatePluginPackage:
@@ -43,7 +42,7 @@ class TestShiftOnly:
         quick_jacobian = ShiftOnly.quick_jacobian(0.5, -1.0, 2.0, pos)
         assert len(jacobian) == 3
         assert jacobian[0].tolist() == [[-1.0, 0.0, 0.0], [-1.0, 0.0, 0.0]]
-        np.testing.assert_allclose(quick_jacobian[1], jacobian[1])
+        np.testing.assert_allclose(quick_jacobian, jacobian)
         assert ShiftOnly.default_parameters()["x"] == 0.0
         assert ShiftOnly.estimate_parameters(pos) == {"x": 2.5, "y": 3.5, "z": 4.5}
         assert ShiftOnly.PNlatex()["x"] == "x_c"
@@ -64,7 +63,7 @@ class TestRotateOnly:
         quick_jacobian = RotateOnly.quick_jacobian(0.2, -0.1, 0.3, pos)
         assert len(jacobian) == 3
         assert all(term.shape == (2, 3) for term in jacobian)
-        np.testing.assert_allclose(quick_jacobian[2], jacobian[2])
+        np.testing.assert_allclose(quick_jacobian, jacobian)
         assert RotateOnly.default_parameters()["ang1"] == 0.0
         assert set(RotateOnly.estimate_parameters(np.eye(3))) == {"ang1", "ang2", "ang3"}
         np.testing.assert_allclose(RotateOnly.mat_to_angle(np.eye(3)), np.zeros(3), atol=1e-12)
@@ -73,7 +72,9 @@ class TestRotateOnly:
         assert "R_{z}" in coord._latex_other
 
     def test_estimate_fallback_and_derived_rotation_values(self, monkeypatch):
-        monkeypatch.setattr(EulerAngles, "from_matrix", classmethod(lambda cls, matrix: (_ for _ in ()).throw(ValueError("bad matrix"))))
+        monkeypatch.setattr(
+            EulerAngles, "from_matrix", classmethod(lambda cls, matrix: (_ for _ in ()).throw(ValueError("bad matrix")))
+        )
         assert RotateOnly.estimate_parameters(np.eye(3)) == {"ang1": 0.0, "ang2": 0.0, "ang3": 0.0}
 
         coord = RotateOnly(ang1=0.2, ang2=-0.1, ang3=0.3)
@@ -95,13 +96,15 @@ class TestEulerShiftAndShiftEuler:
         transformed = coord(pos)
         np.testing.assert_allclose(coord.inverse(transformed), pos, atol=1e-12)
         np.testing.assert_allclose(EulerShift.quick_call(0.5, -0.25, 0.75, 0.1, 0.2, -0.1, pos), transformed)
-        np.testing.assert_allclose(EulerShift.quick_inverse(0.5, -0.25, 0.75, 0.1, 0.2, -0.1, transformed), pos, atol=1e-12)
+        np.testing.assert_allclose(
+            EulerShift.quick_inverse(0.5, -0.25, 0.75, 0.1, 0.2, -0.1, transformed), pos, atol=1e-12
+        )
 
         jacobian = coord.jacobian(pos)
         quick_jacobian = EulerShift.quick_jacobian(0.5, -0.25, 0.75, 0.1, 0.2, -0.1, pos)
         assert len(jacobian) == 6
         assert all(term.shape == (3, 3) for term in jacobian)
-        np.testing.assert_allclose(quick_jacobian[5], jacobian[5])
+        np.testing.assert_allclose(quick_jacobian, jacobian)
         assert EulerShift.default_parameters()["ang3"] == 0.0
         assert set(EulerShift.estimate_parameters(pos)) == {"x", "y", "z", "ang1", "ang2", "ang3"}
         np.testing.assert_allclose(EulerShift.mat_to_angle(np.eye(3)), np.zeros(3), atol=1e-12)
@@ -115,7 +118,9 @@ class TestEulerShiftAndShiftEuler:
         assert "begin" in coord._latex_other
 
     def test_euler_shift_estimate_fallback(self, monkeypatch):
-        monkeypatch.setattr(EulerAngles, "from_matrix", classmethod(lambda cls, matrix: (_ for _ in ()).throw(ValueError("bad matrix"))))
+        monkeypatch.setattr(
+            EulerAngles, "from_matrix", classmethod(lambda cls, matrix: (_ for _ in ()).throw(ValueError("bad matrix")))
+        )
         estimated = EulerShift.estimate_parameters([[1.0, 2.0, 3.0], [3.0, 4.0, 5.0]])
         assert estimated == {"x": 2.0, "y": 3.0, "z": 4.0, "ang1": 0.0, "ang2": 0.0, "ang3": 0.0}
 
@@ -134,3 +139,34 @@ class TestEulerShiftAndShiftEuler:
         assert coord.parameters["x_axis_angle_err"] == 0.0
         assert coord.parameters["z_axis_angle_err"] == 0.0
         assert "R_{zyx}" in coord._latex_equation
+
+
+@pytest.mark.parametrize("plugin", [RotateOnly, EulerShift, ShiftEuler])
+@pytest.mark.parametrize("ang1, ang3", [(0.3, -0.2), (2.5, -2.1), (np.pi / 2, np.pi / 2)])
+def test_folded_axis_angles_and_uncertainties(plugin, ang1, ang3):
+    ang2 = 0.4
+    params = plugin.default_parameters()
+    for name, value, err in zip(("ang1", "ang2", "ang3"), (ang1, ang2, ang3), (0.01, 0.02, 0.03), strict=True):
+        params[name] = value
+        params[name].err = err
+
+    # For zyx Euler angles, Rxx = cos(ang1) cos(ang2), Rzz = cos(ang3) cos(ang2).
+    # Folding at pi/2 makes the central difference zero exactly at the turning point.
+    for axis, outer, sigma in (("x", ang1, 0.01), ("z", ang3, 0.03)):
+        expected = np.arccos(abs(np.cos(outer) * np.cos(ang2)))
+        if outer == np.pi / 2:
+            error = 0.0
+        else:
+            error = np.hypot(sigma * np.sin(outer) * np.cos(ang2), 0.02 * np.cos(outer) * np.sin(ang2)) / np.sin(
+                expected
+            )
+        assert params[f"{axis}_axis_angle"] == pytest.approx(expected)
+        assert params[f"{axis}_axis_angle_err"] == pytest.approx(error, abs=1e-9)
+
+
+@pytest.mark.parametrize("plugin", [RotateOnly, EulerShift])
+def test_rotation_class_sequence_controls_matrix_conversion(plugin, monkeypatch):
+    monkeypatch.setattr(plugin, "EulerSeq", "xyz")
+    angles = [0.2, -0.1, 0.3]
+    matrix = EulerAngles.from_euler("xyz", angles).as_matrix()
+    np.testing.assert_allclose(plugin.mat_to_angle(matrix), angles)

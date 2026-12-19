@@ -7,8 +7,8 @@ from gal3d.field.spherical_field.spherical_vector import SphVector
 from gal3d.optimization.result import Models
 from gal3d.util.array_operate import Rotate
 from gal3d.visualization.hist2d import hist_2d
+from gal3d.visualization.image import ImageData
 from gal3d.visualization.model_projector import ModelProjectorBase
-from gal3d.visualization.show import ImageData
 
 
 class ProjectorSphGrid(ModelProjectorBase):

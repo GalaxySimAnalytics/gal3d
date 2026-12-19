@@ -267,6 +267,17 @@ class OptimizerBase(PluginBase):
             The result of the fitting.
         """
 
+    @staticmethod
+    def bind_objective(fun: Callable, func_args: tuple | None = None, func_kwargs: dict | None = None) -> Callable:
+        """Bind objective arguments for solvers that call a function of the parameter vector alone."""
+        args = func_args or ()
+        kwargs = func_kwargs or {}
+
+        def objective(x):
+            return fun(x, *args, **kwargs)
+
+        return objective
+
     def create_params(
         self,
         param_values: Sequence[float],
@@ -324,9 +335,7 @@ class OptimizerBase(PluginBase):
         """
         Check if the given algorithm is available.
         """
-        if algorithm in self.available_algorithm():
-            return True
-        return False
+        return algorithm in self.available_algorithm()
 
     @classmethod
     @abstractmethod

@@ -15,9 +15,8 @@ from scipy.optimize import Bounds
 
 from .util import truncate
 
-# from optimagic import Bounds
-
 _ParamDict = TypeVar("_ParamDict", bound="ParameterDict")
+_ConstrainedParamDict = TypeVar("_ConstrainedParamDict", bound="ConstrainedParameterDict")
 _RichParamDict = TypeVar("_RichParamDict", bound="RichParameterDict")
 
 logger = logging.getLogger("gal3d.optimization.parameter")
@@ -660,6 +659,16 @@ class ConstrainedParameterDict(ParameterDict):
         super().__init__(*args, **kwargs)
         self._parameter_names = list(self.keys())
 
+    def copy(self: _ConstrainedParamDict) -> _ConstrainedParamDict:
+        """Keep constraint edits and the original parameter order local to the copy."""
+        result = super().copy()
+        result._equal_constraints = self._equal_constraints.copy()
+        result._constraints_parameters = {
+            name: Parameter(value) for name, value in self._constraints_parameters.items()
+        }
+        result._parameter_names = self._parameter_names.copy()
+        return result
+
     def add_equal_constraints(self, **kwargs: Callable[[dict[str, float]], float]) -> None:
         """
         Add equality constraints to parameters.
@@ -832,6 +841,26 @@ class ConstrainedParameterDict(ParameterDict):
         else:
             return function
 
+    def inherit_constraints(self, source: "ConstrainedParameterDict") -> None:
+        """Copy bounds and equality rules for matching free parameters, retaining local initial values."""
+        for name in source.keys() & self.keys():
+            original = source.get_parameter(name)
+            self.get_parameter(name).assign_bounds(original.lb, original.ub)
+        for name in source.constraint_keys() & self.keys():
+            self.add_equal_constraints(**{name: source._equal_constraints[name]})
+
+    def restore_missing_constraints(self, source: "ConstrainedParameterDict") -> None:
+        """Complete legacy rows from caller-supplied rules without replacing stored columns."""
+        missing = [name for name in source.constraint_keys() if name not in self._parameter_names]
+        if not missing:
+            return
+        for name in missing:
+            self[name] = source._constraints_parameters[name]
+            self.add_equal_constraints(**{name: source._equal_constraints[name]})
+        # Preserve the template's argument order and keep extra columns in file order.
+        order = {name: i for i, name in enumerate(source.all_parameter_names)}
+        self._parameter_names.sort(key=lambda name: order.get(name, len(order)))
+
     def get_constraint(self, name: str) -> float:
         """Get the value of a constrained parameter by applying its constraint function."""
         if name in self._equal_constraints:
@@ -954,6 +983,13 @@ class RichParameterDict(ParameterDict):
         super().__init__(*args, **kwargs)
         self._derived = {}
         self._info = {}
+
+    def copy(self: _RichParamDict) -> _RichParamDict:
+        """Detach metadata keys while retaining shared callbacks and large data arrays."""
+        result = super().copy()
+        result._derived = self._derived.copy()
+        result._info = self._info.copy()
+        return result
 
     def add_derived(self, name_or_dict: str | dict[str, Callable], func: Callable | None = None) -> None:
         """

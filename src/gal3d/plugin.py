@@ -203,7 +203,8 @@ class PluginManagerRegistry:
             except ImportError as e:
                 logger.error("Failed to import plugin module '%s': %s", module_path, e)
                 continue
-        return dict(cls._managers)
+        with cls._lock:
+            return dict(cls._managers)
 
     @classmethod
     def print_plugins(cls) -> None:
@@ -214,25 +215,13 @@ class PluginManagerRegistry:
         readable, colorized, hierarchical format (if supported by the active
         log handler). It also logs errors encountered while retrieving plugins.
         """
-        from .log import DirectOutputHandler
+        from .log import _display_logger
         from .util.string_format import string_formatter
 
-        # Create a dedicated logger
-        plugin_display = logging.getLogger("gal3d.plugin.display")
-        plugin_display.setLevel(logging.INFO)
-        plugin_display.propagate = False  # Prevent messages from propagating to parent logger
-
-        # Add direct output handler
-        handler = DirectOutputHandler()
-        plugin_display.addHandler(handler)
-
-        # Log to main logger
-        main_logger = logging.getLogger("gal3d.plugin")
-
-        try:
+        with _display_logger("gal3d.plugin.display") as plugin_display:
             managers = cls.all_managers()
             if not managers:
-                main_logger.warning("No plugin managers registered")
+                logger.warning("No plugin managers registered")
                 plugin_display.info(string_formatter("No plugin managers registered.", fg_color="yellow", bold=True))
                 return
             n_managers = len(managers.keys())
@@ -254,18 +243,15 @@ class PluginManagerRegistry:
                             string_formatter("  - No plugins registered", fg_color="yellow", italics=True)
                         )
                     else:
-                        for plugin in sorted(plugins):
+                        for plugin in plugins:
                             plugin_display.info(string_formatter(f"  - {plugin}", fg_color="bright_blue"))
                 except Exception as e:
                     plugin_display.info(
                         string_formatter(f"  - Error retrieving plugins: {str(e)}", fg_color="red", italics=True)
                     )
-                    main_logger.error("Error retrieving plugins from %s: %s", manager_name, str(e))
+                    logger.error("Error retrieving plugins from %s: %s", manager_name, str(e))
 
                 plugin_display.info("")
-        finally:
-            # Clean up handler
-            plugin_display.removeHandler(handler)
 
 
 class PluginBase:
@@ -314,7 +300,7 @@ class PluginManager(Generic[_PluginType]):
     - _plugin_module: str
         The import path of the module that contains this manager’s plugin
         implementations. The manager lazily imports this module the first time
-        you call `available_plugins()` or `get_plugin()`.
+        you call `available_plugins()`, `all_plugins()` or `get_plugin()`.
     - _base_class: type[_PluginType]
         The typed plugin base class (e.g., `MyPlugin`). Used to enforce that
         only valid subclasses are registered.
@@ -435,9 +421,7 @@ class PluginManager(Generic[_PluginType]):
         ImportError
             If `_plugin_module` cannot be imported during lazy loading.
         """
-        cls._check_subclass_config()
-        if not cls._plugins:
-            cls._load_plugins()
+        cls._load_plugins()
         try:
             return cls._plugins[name]
         except KeyError as err:
@@ -458,10 +442,19 @@ class PluginManager(Generic[_PluginType]):
         ImportError
             If `_plugin_module` cannot be imported during lazy loading.
         """
-        cls._check_subclass_config()
-        if not cls._plugins:
-            cls._load_plugins()
-        return sorted(cls._plugins.keys())
+        cls._load_plugins()
+        return sorted(cls._plugins)
+
+    @classmethod
+    def all_plugins(cls) -> dict[str, type[_PluginType]]:
+        """
+        Return a snapshot of plugin classes by name in registration order.
+
+        Workflows select the first matching class in this order. For an
+        alphabetical listing of names, use ``available_plugins()`` instead.
+        """
+        cls._load_plugins()
+        return cls._plugins.copy()
 
     @classmethod
     def _load_plugins(cls) -> None:
@@ -478,6 +471,9 @@ class PluginManager(Generic[_PluginType]):
             If the plugin implementations module cannot be imported.
         """
         cls._check_subclass_config()
+        if cls._plugins:
+            return
+
         import importlib
 
         try:

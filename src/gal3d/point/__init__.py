@@ -23,7 +23,7 @@ from .density_estimator import DensityEstimator, DensityEstimatorBase
 from .global_calculator import GlobalCalculator
 
 if TYPE_CHECKING:
-    from gal3d.visualization.show import ImageData
+    from gal3d.visualization.image import ImageData
 
 
 class Particles(GlobalCalculator, DensitySource):
@@ -250,9 +250,7 @@ class Particles(GlobalCalculator, DensitySource):
         from gal3d.visualization.hist2d import Rotate, hist_2d, render_2d
 
         if render_by is None:
-            if rotation_matrix is not None:
-                rot = rotation_matrix.T
-                pos = Rotate(self.pos, rot)
+            pos = self.pos if rotation_matrix is None else Rotate(self.pos, rotation_matrix.T)
             return hist_2d(pos[:, 0], pos[:, 1], weights=self.mass, nbins=resolution, x_range=x_range, y_range=y_range)
         elif render_by == "sph":
             return render_2d(

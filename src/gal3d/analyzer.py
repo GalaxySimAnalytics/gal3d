@@ -130,6 +130,11 @@ class ParticleCfg(BaseConfig):
             raise ValueError(f"rmax must be positive, got {self.rmax}")
 
 
+def _validate_inner_frac(inner_frac: float) -> None:
+    if not (0 < inner_frac < 1):
+        raise ValueError(f"inner_frac must be in (0, 1), got {inner_frac}")
+
+
 @dataclass
 class FieldCfg(BaseConfig):
     """
@@ -199,8 +204,7 @@ class FieldCfg(BaseConfig):
     iso_res_c: float = 0.1
 
     def validate(self) -> None:
-        if not (0 < self.inner_frac < 1):
-            raise ValueError(f"inner_frac must be in (0, 1), got {self.inner_frac}")
+        _validate_inner_frac(self.inner_frac)
         if self.num_ray_min <= 0:
             raise ValueError(f"num_ray_min must be > 0, got {self.num_ray_min}")
         if self.num_ray_max < self.num_ray_min:
@@ -458,13 +462,7 @@ class Gal3DAnalyzer:
         cfg = config or Gal3DAnalyzerCfg()
 
         density_source = cls._build_particles(pos, mass, cfg.particle)
-        field = cls._build_field(density_source, cfg.field)
-        structure = cls._build_structure(cfg.structure)
-        optimizer = cls._build_optimizer(cfg.optimizer)
-
-        return cls.from_components(
-            density_source=density_source, field=field, structure=structure, optimizer=optimizer, config=cfg
-        )
+        return cls._from_density_source(density_source, cfg)
 
     # ------------------------------------------------------------------
     # High-level builder: analyze from arrays + auto config
@@ -518,8 +516,8 @@ class Gal3DAnalyzer:
             Interpretation of the outer boundary. If provided, overrides
             ``config.field.outer_mode``.
         config : Gal3DAnalyzerCfg, optional
-            Initial configuration to start from. The scalar keyword
-            arguments above are applied on top of this config.
+            The scalar overrides above update this configuration in place
+            before component construction. The analyzer retains this same object.
 
         Returns
         -------
@@ -580,8 +578,8 @@ class Gal3DAnalyzer:
             Interpretation of the outer boundary. If provided, overrides
             ``config.field.outer_mode``.
         config : Gal3DAnalyzerCfg, optional
-            Initial configuration to start from. The scalar keyword
-            arguments above are applied on top of this config.
+            The scalar overrides above update this configuration in place
+            before component construction. The analyzer retains this same object.
         """
         cfg = config or Gal3DAnalyzerCfg()
 
@@ -589,12 +587,17 @@ class Gal3DAnalyzer:
             cfg, inner=inner, outer=outer, inner_mode=inner_mode, outer_mode=outer_mode, inner_frac=inner_frac
         )
 
-        field = cls._build_field(model, cfg.field)
-        structure = cls._build_structure(cfg.structure)
-        optimizer = cls._build_optimizer(cfg.optimizer)
+        return cls._from_density_source(model, cfg)
 
+    @classmethod
+    def _from_density_source(cls: type[T], density_source: DensitySource, cfg: Gal3DAnalyzerCfg) -> T:
+        """Assemble the same fitting pipeline for particle and continuous sources."""
         return cls.from_components(
-            density_source=model, field=field, structure=structure, optimizer=optimizer, config=cfg
+            density_source=density_source,
+            field=cls._build_field(density_source, cfg.field),
+            structure=cls._build_structure(cfg.structure),
+            optimizer=cls._build_optimizer(cfg.optimizer),
+            config=cfg,
         )
 
     # ------------------------------------------------------------------
@@ -619,7 +622,7 @@ class Gal3DAnalyzer:
         Particles
             Newly constructed particle container.
         """
-        particles = Particles(
+        return Particles(
             pos=pos,
             mass=mass,
             rmax=cfg.rmax,
@@ -627,7 +630,6 @@ class Gal3DAnalyzer:
             density_estimator=cfg.density_estimator,
             estimator_kwargs=cfg.estimator_kwargs,
         )
-        return particles
 
     @staticmethod
     def _apply_field_overrides(
@@ -685,8 +687,7 @@ class Gal3DAnalyzer:
         outer_mode = cfg.outer_mode
 
         if inner is None:
-            if not (0 < cfg.inner_frac < 1):
-                raise ValueError(f"inner_frac must be in (0, 1), got {cfg.inner_frac}")
+            _validate_inner_frac(cfg.inner_frac)
             center_param = density_source([0, 0, 0])
             inner = float(center_param) * cfg.inner_frac
             inner_mode = "value"
@@ -766,10 +767,9 @@ class Gal3DAnalyzer:
         Structure3D
             Geometric model instance.
         """
-        structure = Structure3D(
+        return Structure3D(
             coordinate=cfg.coordinate, geometry=cfg.geometry, error_func=cfg.error_func, error_method=cfg.error_method
         )
-        return structure
 
     @classmethod
     def _build_optimizer(cls, cfg: OptimizerCfg) -> OptimizerBase:
@@ -789,16 +789,15 @@ class Gal3DAnalyzer:
         OptimizerBase
             Constructed optimizer instance.
         """
-        if cfg.preferred_plugin in Optimizer.available_plugins():
-            optimizer = Optimizer.get_plugin(cfg.preferred_plugin)(cfg.preferred_method, **cfg.algo_options)
-        else:
+        plugin, method = cfg.preferred_plugin, cfg.preferred_method
+        if plugin not in Optimizer.available_plugins():
             logger.info(
                 "Preferred optimizer plugin '%s' not available; using default '%s'.",
                 cfg.preferred_plugin,
                 cfg.default_plugin,
             )
-            optimizer = Optimizer.get_plugin(cfg.default_plugin)(cfg.default_method, **cfg.algo_options)
-        return optimizer
+            plugin, method = cfg.default_plugin, cfg.default_method
+        return Optimizer.get_plugin(plugin)(method, **cfg.algo_options)
 
     def fit(
         self, num_step: int = 200, step_mode: str = "log", radius: float | Iterable[float] | None = None, **kwargs: Any
@@ -838,25 +837,20 @@ class Gal3DAnalyzer:
         >>> single = analyzer.fit(radius=8.0)
         >>> many = analyzer.fit(radius=[5.0, 10.0, 15.0])
         """
-        # Allow disabling progress bar via kwargs without leaking into workflow
         progress = kwargs.pop("progress", True)
         workflow = self.get_workflow()
         logger.info("Using workflow: %s", workflow.__class__.__name__)
 
-        if radius is not None:
-            return workflow(self, radius, progress=progress, **kwargs)
-        if num_step <= 0:
-            raise ValueError(f"num_step must be > 0, got {num_step}")
+        if radius is None:
+            if num_step <= 0:
+                raise ValueError(f"num_step must be > 0, got {num_step}")
 
-        r_min = max(np.median(self.field.inner_r) * 3, self.field.iso_pro_r[0] * 3)
-        r_max = min(self.field.iso_pro_r[-1], np.median(self.field.outer_r))
+            r_min = max(np.median(self.field.inner_r) * 3, self.field.iso_pro_r[0] * 3)
+            r_max = min(self.field.iso_pro_r[-1], np.median(self.field.outer_r))
+            sample = np.geomspace if step_mode == "log" else np.linspace
+            radius = sample(r_min, r_max, num_step)
 
-        if step_mode == "log":
-            r = np.geomspace(r_min, r_max, num_step)
-        else:
-            r = np.linspace(r_min, r_max, num_step)
-
-        return workflow(self, r, progress=progress, **kwargs)
+        return workflow(self, radius, progress=progress, **kwargs)
 
     def get_workflow(self) -> FitWorkflowBase:
         """

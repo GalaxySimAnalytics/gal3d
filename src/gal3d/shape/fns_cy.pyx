@@ -6,7 +6,7 @@ from libc.math cimport fabs, sqrt
 
 from cython.parallel import prange
 
-from gal3d import config
+include "../_threads.pxi"
 
 # Import registry mechanism
 from .minimize_func import MinimizeFunc
@@ -21,9 +21,6 @@ def register_all():
     MinimizeFunc.fn_registry(sums_dev_byw)
     MinimizeFunc.fn_registry(sums_dev_rscale)
     MinimizeFunc.fn_registry(sums_dev_rscale_byw)
-
-cdef int get_num_threads():
-    return config.general.number_of_threads
 
 cpdef double sums_dev(double[:] f_call):
     """

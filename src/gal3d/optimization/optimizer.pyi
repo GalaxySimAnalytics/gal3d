@@ -169,6 +169,9 @@ class OptimizerBase(PluginBase, metaclass=abc.ABCMeta):
         result : OptimizeResult
             The result of the fitting.
         """
+    @staticmethod
+    def bind_objective(fun: Callable, func_args: tuple | None = None, func_kwargs: dict | None = None) -> Callable:
+        """Bind objective arguments for solvers that call a function of the parameter vector alone."""
     def create_params(
         self,
         param_values: Sequence[float],

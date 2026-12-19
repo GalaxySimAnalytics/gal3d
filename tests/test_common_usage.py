@@ -1,35 +1,56 @@
+from copy import deepcopy
 
-
-import matplotlib.pyplot as plt
 import numpy as np
-
 import pytest
 
-
 from gal3d.analyzer import Gal3DAnalyzer
-from gal3d.optimization.result import ModelResult,EmptyModelResult
-from gal3d.visualization.model_projector import ModelProjector
-from gal3d.visualization.data_model_residual import show_image_model_residual
 from gal3d.characterization.characterizer import Characterizer
-from gal3d.characterization.characterizer_plugins import Bar
-from gal3d.characterization.characterizer_plugins import Disk
+from gal3d.characterization.characterizer_plugins import Bar, Disk
 from gal3d.optimization.model_io import ModelIO
 from gal3d.optimization.model_io_plugins import HDF5ModelIO
+from gal3d.optimization.result import EmptyModelResult, ModelResult
+from gal3d.visualization.data_model_residual import show_image_model_residual
+from gal3d.visualization.model_projector import ModelProjector
 
+
+def _analyze(particles) -> Gal3DAnalyzer:
+    return Gal3DAnalyzer.analyze(*particles, recenter=False)
 
 
 @pytest.fixture
 def gal(tng_galaxy_data) -> Gal3DAnalyzer:
-    """Fixture to create a Gal3DAnalyzer instance from test data."""
-    pos, mass = tng_galaxy_data
-    return Gal3DAnalyzer.analyze(pos, mass,recenter=False)
+    return _analyze(tng_galaxy_data)
 
+
+@pytest.fixture(scope="module")
+def _ellipsoid_s_copies():
+    """Fit on first use, after the function-scoped single-thread fixture runs."""
+    template = None
+
+    def fresh_result(particles) -> ModelResult:
+        nonlocal template
+        if template is None:
+            template = _analyze(particles).fit(30)
+        return deepcopy(template)
+
+    return fresh_result
 
 
 @pytest.fixture
-def res_ellipsoid_s(gal) -> ModelResult:
-    """Fixture to fit the model and return the ModelResult."""
-    return gal.fit(30)
+def res_ellipsoid_s(_ellipsoid_s_copies, tng_galaxy_data) -> ModelResult:
+    return _ellipsoid_s_copies(tng_galaxy_data)
+
+
+def test_fit_copies_are_independent(res_ellipsoid_s, _ellipsoid_s_copies, tng_galaxy_data):
+    first = res_ellipsoid_s
+    second = _ellipsoid_s_copies(tng_galaxy_data)
+    np.testing.assert_array_equal(first.cost, second.cost)
+    np.testing.assert_array_equal(first["a"], second["a"])
+    assert not np.shares_memory(first.get("data", 0), second.get("data", 0))
+    assert first.get("a", 0) is not second.get("a", 0)
+    assert first._opt_results[0] is not second._opt_results[0]
+    first.structure.parameters.fix_parameters(a=1.0)
+    assert "a" in second.structure.parameters
 
 
 class TestModelResultBehavior:

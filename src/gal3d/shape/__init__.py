@@ -91,19 +91,16 @@ class StructureCore:
         new_instance.parameters = self.parameters.copy()
         return new_instance
 
-    def __repr__(self):
-        """
-        Return string representation of StructureCore.
-
-        Returns
-        -------
-        str
-            Human-readable string of the coordinate and geometry.
-        """
+    def _component_repr(self) -> str:
+        """Render both components with all parameter values, including fixed ones."""
+        params = self.parameters.structure_parameters
         indent = "      "
-        coor_repr = repr(self._coordinate(**self.parameters)).replace("\n", "\n" + indent)
-        geom_repr = repr(self._geometry(**self.parameters)).replace("\n", "\n" + indent)
-        return f"<{self.__class__.__name__}|\n   Coord : {coor_repr}\n   Geom  : {geom_repr}\n|>"
+        coordinate = repr(self._coordinate(**params)).replace("\n", "\n" + indent)
+        geometry = repr(self._geometry(**params)).replace("\n", "\n" + indent)
+        return f"   Coord : {coordinate}\n   Geom  : {geometry}"
+
+    def __repr__(self) -> str:
+        return f"<{self.__class__.__name__}|\n{self._component_repr()}\n|>"
 
     def _latex_str_(self):
         coord_pa = {k: self.parameters[k] for k in self._coordinate.PN}
@@ -214,7 +211,12 @@ class StructureCore:
         **kwargs : dict
             Keyword arguments for parameters.
         """
-        self.parameters = self.parameters + self.create_parameters(*args, **kwargs)
+        incoming = self.create_parameters(*args, **kwargs)
+        # Model rows include evaluated constraints. Keep the existing rules
+        # authoritative and never add those values to the free solver vector.
+        for name in self.parameters.constraint_keys():
+            incoming.pop(name, None)
+        self.parameters = self.parameters + incoming
 
     def clone_with_parameters(self: "StructureCore", *args: Any, **kwargs: Any) -> "StructureCore":
         """
@@ -298,8 +300,7 @@ class StructureCore:
             coord_pa = self._coordinate.create_parameters(**kwargs)
             geoty_pa = self._geometry.create_parameters(**kwargs)
         else:
-            coord_pa = self.parameters.structure_parameters
-            geoty_pa = self.parameters.structure_parameters
+            coord_pa = geoty_pa = self.parameters.structure_parameters
 
         return coord_pa, geoty_pa
 
@@ -1182,27 +1183,10 @@ class Structure3D(StructureCore, StructureError):
         self._copy_error_state_to(new_instance)
         return new_instance
 
-    def __repr__(self):
-        """
-        Return string representation of Structure3D.
-
-        Returns
-        -------
-        str
-            Human-readable string of the coordinate and geometry.
-        """
-        coor_repr = repr(self._coordinate(**self.parameters))
-        geom_repr = repr(self._geometry(**self.parameters))
-        # indent continuation lines of nested reprs
-        indent = "      "
-        coor_repr_indented = coor_repr.replace("\n", "\n" + indent)
-        geom_repr_indented = geom_repr.replace("\n", "\n" + indent)
+    def __repr__(self) -> str:
         return (
-            f"<{self.__class__.__name__}|\n"
-            f"   Coord : {coor_repr_indented}\n"
-            f"   Geom  : {geom_repr_indented}\n"
-            f"   Error : {self._error_func_name} / {self._error_method_name}\n"
-            f"|>"
+            f"<{self.__class__.__name__}|\n{self._component_repr()}\n"
+            f"   Error : {self.error_func_name} / {self.error_method_name}\n|>"
         )
 
     def _latex_str_(self):

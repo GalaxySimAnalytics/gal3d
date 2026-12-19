@@ -400,3 +400,25 @@ def test_copy_keeps_registered_function_and_external_receivers(fake_shape_plugin
     assert external.copy()._error_method() is original
     direct = StructureError(demo_error_func, original_method)
     assert direct.copy()._error_method is original_method
+
+
+@pytest.mark.parametrize("with_error", [False, True])
+def test_fixed_parameters_survive_model_selection_and_display(with_error):
+    from gal3d.optimization.result import ModelResult
+
+    if with_error:
+        structure = Structure3D("RotateOnly", "Ellipsoid", "sums_dev_rscale", "isodensity_curve_fcall")
+    else:
+        structure = StructureCore("RotateOnly", "Ellipsoid")
+    structure.parameters.fix_parameters(a=2.0, ang2=0.3, eps_ab=0.4)
+    row = ModelResult(structure, OptimizeResult(cost=1), structure.parameters.new())[0]
+
+    assert list(row.parameters) == list(structure.parameters)
+    assert len(row.parameters.scipy_bounds.lb) == len(structure.parameters)
+    assert row.parameters["a"] == 2.0
+    assert row.parameters["ang2"] == 0.3
+    assert row.parameters["b"] == pytest.approx(1.2)
+    assert repr(row) == repr(structure)
+    row.parameters.del_equal_constraints("a")
+    assert "a" in row.parameters
+    assert "a" in structure.parameters.constraint_keys()

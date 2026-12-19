@@ -30,7 +30,6 @@ class TestGeneralConfig:
     def test_optimize_and_set_thread_count_delegate(self, monkeypatch):
         """Test that optimize_thread_count and set_optimal_thread_count delegate to the thread optimizer."""
         cfg = GeneralConfig(number_of_threads=1)
-        cfg.optimize_thread_count
 
         seen_iterations = []
 

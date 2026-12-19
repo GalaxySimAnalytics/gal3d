@@ -103,7 +103,7 @@ class TestModelResultBehavior:
         res_ellipsoid_s._ipython_key_completions_()
     
     def test_attribute_access(self, res_ellipsoid_s: ModelResult):
-        res_ellipsoid_s.cost
+        assert res_ellipsoid_s.cost.shape == (len(res_ellipsoid_s),)
     
     def test_head_and_tail(self, res_ellipsoid_s: ModelResult):
         head = res_ellipsoid_s.head(5)
@@ -209,6 +209,7 @@ def test_gal3d_field_and_visualization(gal: Gal3DAnalyzer, res_ellipsoid_s: Mode
         savefile=out,
         render=True
     )
+    assert fig.axes
     assert out.exists()
 
 def test_gal3d_analyzer_fit_single_radius(gal: Gal3DAnalyzer):

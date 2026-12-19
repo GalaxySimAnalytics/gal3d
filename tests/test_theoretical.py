@@ -151,6 +151,7 @@ class TestDensityCombination:
 
         fig, ax = plt.subplots(figsize=(4, 4))
         im = show_image(data, axesObj=ax)
+        assert im.axes is ax
         out = out_dir / "test_combined_density.png"
         fig.savefig(out, dpi=150, bbox_inches="tight")
         assert out.exists()

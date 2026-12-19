@@ -141,7 +141,7 @@ class TestFunctionSignature:
 
         broken = BrokenSignature()
         with pytest.raises(ValueError, match="Failed to retrieve"):
-            broken.params
+            _ = broken.params
         assert broken.kwargs is False
         assert broken.args is False
 

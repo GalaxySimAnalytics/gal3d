@@ -28,7 +28,7 @@ def test_particles_init(particles, tng_galaxy_data):
     assert particles.pos.shape[1] == 3
     assert particles.mass.shape[0] == pos.shape[0]
 
-    particles.gradient
+    assert particles.gradient.shape == particles.pos.shape
     assert particles.pos.dtype == np.float32
     assert particles.mass.dtype == np.float32
     assert particles.hsm.dtype == np.float64        # float64
@@ -87,7 +87,7 @@ def test_float64_input(tng_galaxy_data):
     pos = np.float64(pos)
     mass = np.float64(mass)
     par = Particles(pos=pos, mass=mass, recenter=False)
-    par.gradient
+    assert par.gradient.shape == par.pos.shape
     assert par.pos.dtype == np.float64
     assert par.mass.dtype == np.float64
     assert par.hsm.dtype == np.float64

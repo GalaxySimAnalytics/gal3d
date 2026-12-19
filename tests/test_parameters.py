@@ -130,11 +130,12 @@ class TestParameters:
         assert set(params.parameter_keys()) == {"a", "b"}
         assert set(params.keys()) == {"a", "b"}
         assert set(params.available_keys()) == {"a", "b", "c"}
-        params.scipy_bounds
-        params.value
-        params.ub
-        params.lb
-        repr(params)
+        assert params.value == {"a": 10.0, "b": 6.0}
+        assert params.lb == {"a": -np.inf, "b": -np.inf}
+        assert params.ub == {"a": np.inf, "b": np.inf}
+        np.testing.assert_array_equal(params.scipy_bounds.lb, list(params.lb.values()))
+        np.testing.assert_array_equal(params.scipy_bounds.ub, list(params.ub.values()))
+        assert "Parameters" in repr(params)
         assert params.to_latex_lines()["a"]
         params._repr_latex_()
         params._ipython_key_completions_()

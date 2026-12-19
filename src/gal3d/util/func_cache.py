@@ -10,18 +10,14 @@ class CacheDict(OrderedDict[K, V]):
     """Dict with a limited length, ejecting LRUs as needed."""
 
     def __init__(self, *args: Any, cache_len: int = 10, **kwargs: Any):
-        assert cache_len > 0
-        self.cache_len = cache_len
-
-        super().__init__(*args, **kwargs)
+        super().__init__()
+        self.set_cache_len(cache_len)
+        self.update(*args, **kwargs)
 
     def __setitem__(self, key: K, value: V) -> None:
         super().__setitem__(key, value)
         super().move_to_end(key)
-
-        while len(self) > self.cache_len:
-            oldkey = next(iter(self))
-            super().__delitem__(oldkey)
+        self._trim()
 
     def __getitem__(self, key: K) -> V:
         val = super().__getitem__(key)
@@ -31,8 +27,11 @@ class CacheDict(OrderedDict[K, V]):
 
     def set_cache_len(self, new_len: int) -> None:
         """Change the cache length. If new_len is smaller, evict excess LRU items."""
-        assert new_len > 0
+        if new_len <= 0:
+            raise AssertionError("Cache length must be positive")
         self.cache_len = new_len
+        self._trim()
+
+    def _trim(self) -> None:
         while len(self) > self.cache_len:
-            oldkey = next(iter(self))
-            super().__delitem__(oldkey)
+            self.popitem(last=False)

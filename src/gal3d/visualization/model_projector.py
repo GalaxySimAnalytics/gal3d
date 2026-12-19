@@ -5,11 +5,12 @@ This module provides the projector base class, caching utilities, and the
 plugin manager used by visualization backends.
 """
 
+import inspect
 import logging
 from abc import abstractmethod
 from collections.abc import Callable, Sequence
 from functools import wraps
-from typing import Any, TypeVar
+from typing import Any, TypeVar, cast
 
 import numpy as np
 from numpy.typing import NDArray
@@ -71,8 +72,7 @@ class ModelProjectorBase(PluginBase):
         cache_len : int, default=100
             Maximum number of inputs to store in the image cache.
         """
-        self._image_cache: CacheDict[tuple[float, float, float, float, int, float, float, bytes | None], ImageData]
-        self._image_cache = CacheDict(cache_len=cache_len)
+        self._image_cache: CacheDict[tuple[Any, ...], ImageData] = CacheDict(cache_len=cache_len)
 
     @staticmethod
     def ImageCache(func: Image_F) -> Image_F:
@@ -91,41 +91,33 @@ class ModelProjectorBase(PluginBase):
             Wrapped function that includes caching behavior.
         """
 
-        @wraps(func)
-        def wrapper(
-            self: "ModelProjectorBase",
-            x_range: tuple[float, float],
-            y_range: tuple[float, float],
-            nbins: int,
-            z_range: tuple[float, float],
-            rotation: NDArray[np.float64] | None = None,
-            **kwargs: Any,
-        ) -> ImageData:
-            rotation_bytes = rotation.tobytes() if rotation is not None else None
-            recod = (x_range[0], x_range[1], y_range[0], y_range[1], nbins, z_range[0], z_range[1], rotation_bytes)
-            if recod in self._image_cache:
-                logger.debug(
-                    "Get image from cache for input: x:%s, y:%s, z:%s, nbins:%d, rotation:%s",
-                    x_range,
-                    y_range,
-                    z_range,
-                    nbins,
-                    rotation,
-                )
-                return self._image_cache[recod]
-            else:
-                logger.debug(
-                    "Cache image, register input: x:%s, y:%s, z:%s, nbins:%d, rotation:%s",
-                    x_range,
-                    y_range,
-                    z_range,
-                    nbins,
-                    rotation,
-                )
-                self._image_cache[recod] = func(self, x_range, y_range, nbins, z_range, rotation, **kwargs)
-            return self._image_cache[recod]
+        signature = inspect.signature(func)
+        method = (func.__module__, func.__qualname__)
 
-        return wrapper
+        @wraps(func)
+        def wrapper(self: "ModelProjectorBase", *args: Any, **kwargs: Any) -> ImageData:
+            # Bind once per call so omitted defaults and explicit values share a key.
+            call = signature.bind(self, *args, **kwargs)
+            call.apply_defaults()
+            arguments = call.args
+            if call.kwargs or len(arguments) != 6:
+                # Extra plugin options can be mutable or have custom equality.
+                return func(self, *args, **kwargs)
+
+            _, x_range, y_range, nbins, z_range, rotation = arguments
+            # Retain full ranges and array metadata so invalid requests cannot
+            # match a valid projection and bypass the wrapped method's checks.
+            orientation = None if rotation is None else (rotation.shape, rotation.dtype, rotation.tobytes())
+            key = (method, tuple(x_range), tuple(y_range), type(nbins), nbins, tuple(z_range), orientation)
+            if key in self._image_cache:
+                logger.debug("Using cached projection for %s", method)
+                return self._image_cache[key]
+
+            image = func(self, *args, **kwargs)
+            self._image_cache[key] = image
+            return image
+
+        return cast("Image_F", wrapper)
 
     def _validate_range(self, value_range: Sequence[float], name: str) -> None:
         """Validate that a range is a tuple of two floats with min < max.
@@ -260,9 +252,9 @@ class ModelProjectorBase(PluginBase):
         ImageData
             The projected image in the x-z plane.
         """
-        return self.image(
-            x_range, y_range, nbins, z_range, rotation=np.array([[1.0, 0, 0], [0, 0, 1.0], [0, 1.0, 0.0]]).T
-        )
+        from .hist2d import which_pos_to_rotation
+
+        return self.image(x_range, y_range, nbins, z_range, rotation=which_pos_to_rotation((0, 2)))
 
     def image_yz(
         self,
@@ -292,9 +284,9 @@ class ModelProjectorBase(PluginBase):
         ImageData
             The projected image in the y-z plane.
         """
-        return self.image(
-            x_range, y_range, nbins, z_range, rotation=np.array([[0, 1.0, 0.0], [0, 0, 1.0], [1.0, 0, 0.0]]).T
-        )
+        from .hist2d import which_pos_to_rotation
+
+        return self.image(x_range, y_range, nbins, z_range, rotation=which_pos_to_rotation((1, 2)))
 
 
 class ModelProjector(PluginManager[ModelProjectorBase]):

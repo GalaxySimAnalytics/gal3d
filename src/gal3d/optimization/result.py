@@ -7,7 +7,7 @@ import copy
 import logging
 from abc import ABC, abstractmethod
 from html import escape as _html_escape
-from typing import TYPE_CHECKING, Any, Union, overload
+from typing import TYPE_CHECKING, Any, TypeVar, Union, overload
 
 try:
     from typing import Self  # type: ignore[attr-defined]
@@ -27,6 +27,18 @@ if TYPE_CHECKING:
 logger = logging.getLogger("gal3d.optimization.result")
 
 
+_Row = TypeVar("_Row")
+
+
+def _select_rows(rows: list[_Row], selector: slice | np.ndarray) -> list[_Row]:
+    """Apply the same validated selector to parameter rows and optimizer rows."""
+    if isinstance(selector, slice):
+        return rows[selector]
+    if selector.dtype == bool:
+        return [row for row, keep in zip(rows, selector, strict=False) if keep]
+    return [rows[i] for i in selector]
+
+
 class Models(ABC):
     """
     Abstract base class for parameterized model collections.
@@ -36,15 +48,11 @@ class Models(ABC):
     interface can be passed to :class:`~gal3d.visualization.model_projector.ModelProjector`
     plugins for 2D projection.
 
-    Subclasses must implement :meth:`structure`, :meth:`__len__`, and
-    :meth:`__getitem__` (supporting ``int``, ``str``, and ``slice`` keys).
+    Subclasses supply the structure and an ordered list of parameter sets.
+    The base implementation handles indexing and parameter lookup.
     """
 
     _param_sets: list["Parameters"]
-
-    # ------------------------------------------------------------------
-    # Abstract interface — subclasses must implement these
-    # ------------------------------------------------------------------
 
     @property
     @abstractmethod
@@ -52,10 +60,40 @@ class Models(ABC):
         """The underlying 3D structure (coordinate + geometry)."""
         ...
 
-    @abstractmethod
     def __len__(self) -> int:
         """Number of parameter sets in the collection."""
-        ...
+        return len(self._param_sets)
+
+    def keys(self):
+        """Get parameter keys from the first parameter set."""
+        if not self._param_sets or not hasattr(self._param_sets[0], "keys"):
+            return {}.keys()
+        return self._param_sets[0].keys()
+
+    def get(self, key: str, index: int | None = None, default: Any = None) -> list[Any] | Any:
+        """
+        Return the values for the given key from one or all parameter sets.
+
+        Parameters
+        ----------
+        key : str
+            The key to look up in the parameter sets.
+        index : int, optional
+            The index of the parameter set to return (default: None, return all).
+        default : Any, optional
+            Default value to return if key is not found.
+
+        Returns
+        -------
+        Any
+            The values for the given key from all parameter sets, or default if not found.
+        """
+        try:
+            if index is not None:
+                return self._param_sets[index][key]
+            return [params[key] for params in self._param_sets]
+        except KeyError:
+            return default
 
     # ------------------------------------------------------------------
     # __getitem__ hooks — override in subclasses for custom behaviour
@@ -91,12 +129,7 @@ class Models(ABC):
         Called by :meth:`__getitem__` on a fresh shallow copy.  Override in
         :class:`ModelResult` to additionally slice ``_opt_results``.
         """
-        if isinstance(k, slice):
-            self._param_sets = self._param_sets[k]
-        elif k.dtype == bool:
-            self._param_sets = [p for p, m in zip(self._param_sets, k, strict=False) if m]
-        else:  # integer array
-            self._param_sets = [self._param_sets[i] for i in k]
+        self._param_sets = _select_rows(self._param_sets, k)
 
     # ------------------------------------------------------------------
     # Unified __getitem__
@@ -155,11 +188,6 @@ class Models(ABC):
                 k += n
             return self.structure.clone_with_parameters(**self._get_params_for_structure(k))
 
-        elif isinstance(k, slice):
-            new = copy.copy(self)
-            new._apply_slice(k)
-            return new
-
         elif isinstance(k, np.ndarray):
             if k.dtype == bool:
                 if len(k) != len(self):
@@ -172,17 +200,12 @@ class Models(ABC):
                     raise IndexError(f"Indices {out_of_bounds} out of bounds (0-{len(self) - 1})")
             else:
                 raise TypeError(f"Numpy array index must be integers or booleans, got {k.dtype}")
-            new = copy.copy(self)
-            new._apply_slice(k)
-            return new
-
-        else:
+        elif not isinstance(k, slice):
             raise KeyError(f"Key must be a string, integer, slice, or numpy array, got {type(k).__name__}")
 
-    @abstractmethod
-    def keys(self):
-        """Get parameter keys from the first parameter set."""
-        ...
+        new = copy.copy(self)
+        new._apply_slice(k)
+        return new
 
     def __call__(self, pos: np.ndarray | list | tuple, *, item: int = 0, **kwargs: Any) -> np.ndarray:
         """
@@ -574,14 +597,6 @@ class ModelResult(Models):
         """Get cost values from all optimization results."""
         return np.array([r.cost for r in self._opt_results])
 
-    def keys(self):
-        """
-        Get parameter keys from the first parameter set.
-        """
-        if not self._param_sets:
-            return {}.keys()
-        return self._param_sets[0].keys()
-
     def available_keys(self):
         """
         Get all available keys of parameters.
@@ -626,31 +641,6 @@ class ModelResult(Models):
 
         return ResultPlot(self)
 
-    def get(self, key: str, index: int | None = None, default: Any = None) -> list[Any] | Any:
-        """
-        Mimic dict.get: Return the values for the given key from all parameter sets.
-
-        Parameters
-        ----------
-        key : str
-            The key to look up in the parameter sets.
-        index : int, optional
-            The index of the parameter set to return (default: None, return all).
-        default : Any, optional
-            Default value to return if key is not found.
-
-        Returns
-        -------
-        Any
-            The values for the given key from all parameter sets, or default if not found.
-        """
-        try:
-            if index is not None:
-                return self._param_sets[index][key]
-            return [params[key] for params in self._param_sets]
-        except KeyError:
-            return default
-
     # ------------------------------------------------------------------
     # __getitem__ hooks (override Models)
     # ------------------------------------------------------------------
@@ -658,7 +648,7 @@ class ModelResult(Models):
     def _resolve_string_key(self, k: str) -> np.ndarray:
         """Add ``_lb`` / ``_ub`` / ``_err`` suffix resolution on top of base lookup."""
         try:
-            return np.array([params[k] for params in self._param_sets])
+            return super()._resolve_string_key(k)
         except KeyError:
             pass
 
@@ -675,12 +665,7 @@ class ModelResult(Models):
     def _apply_slice(self, k: slice | np.ndarray) -> None:
         """Slice ``_param_sets`` and ``_opt_results``."""
         super()._apply_slice(k)
-        if isinstance(k, slice):
-            self._opt_results = self._opt_results[k]
-        elif k.dtype == bool:
-            self._opt_results = [r for r, m in zip(self._opt_results, k, strict=False) if m]
-        else:  # integer array
-            self._opt_results = [self._opt_results[i] for i in k]
+        self._opt_results = _select_rows(self._opt_results, k)
 
     def _ipython_key_completions_(self) -> list[str]:
         if not self._param_sets:
@@ -778,17 +763,6 @@ class ModelResult(Models):
         combined._param_sets.extend(other._param_sets)
         combined._opt_results.extend(other._opt_results)
         return combined
-
-    def __len__(self) -> int:
-        """
-        Returns the number of parameter sets stored in the ModelResult object.
-
-        Returns
-        -------
-        int
-            The number of parameter sets.
-        """
-        return len(self._param_sets)
 
     def save_to_file(
         self,
@@ -934,40 +908,11 @@ class FreeModel(Models):
         """The underlying 3D structure."""
         return self._structure
 
-    def __len__(self) -> int:
-        """Number of parameter sets."""
-        return len(self._param_sets)
-
-    # ------------------------------------------------------------------
-    # dict-like helpers
-    # ------------------------------------------------------------------
-
-    def keys(self):
-        """Get parameter keys from the first parameter set."""
-        if not self._param_sets:
-            return {}.keys()
-        first = self._param_sets[0]
-        if hasattr(first, "keys"):
-            return first.keys()
-        return first.keys() if isinstance(first, dict) else {}.keys()
-
     def get(self, key: str, index: int | None = None, default: Any = None) -> list[Any] | Any:
-        """Mimic dict.get: return values for *key* from all parameter sets.
-
-        Parameters
-        ----------
-        key : str
-            The key to look up.
-        index : int, optional
-            If given, return only the value from that parameter set.
-        default : Any
-            Value returned when *key* is not found.
-        """
+        """Return the default for either a missing parameter or an out-of-range row."""
         try:
-            if index is not None:
-                return self._param_sets[index][key]
-            return [params[key] for params in self._param_sets]
-        except (KeyError, IndexError):
+            return super().get(key, index=index, default=default)
+        except IndexError:
             return default
 
     def _ipython_key_completions_(self) -> list[str]:
@@ -997,7 +942,7 @@ class FreeModel(Models):
         if not self._structure.is_equal(other._structure):
             raise ValueError("Structures differ; cannot combine FreeModel instances")
         combined = copy.copy(self)
-        combined._param_sets = self._param_sets + other._param_sets
+        combined._param_sets.extend(other._param_sets)
         return combined
 
     def __copy__(self):

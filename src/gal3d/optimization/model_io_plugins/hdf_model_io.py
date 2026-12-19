@@ -527,7 +527,9 @@ class HDF5ModelIO(ModelIOBase):
     ) -> tuple[MetaDataDict, list[Parameters], list[OptimizeResult]]:
         with cls._open_group(filename, group_path) as group:
             metadata = (
-                cls._load_metadata_from_group(group[cls.meta_group], metadata_keys) if metadata_keys else MetaDataDict()
+                cls._load_metadata_from_group(group[cls.meta_group], metadata_keys)
+                if metadata_keys and cls.meta_group in group
+                else MetaDataDict()
             )
             params = cls._load_params_from_group(group[cls.parameter_group])
             results = cls._load_opt_from_group(group[cls.opt_group])

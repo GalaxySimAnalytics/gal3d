@@ -6,6 +6,7 @@ Model I/O base class and factory for saving and loading model results.
 import logging
 import os
 import time
+import warnings
 from abc import abstractmethod
 from typing import TYPE_CHECKING, Any, Literal, Union
 
@@ -22,6 +23,8 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger("gal3d.optimization.model_io")
+
+_CONVENTION = "shift_euler_convention"
 
 
 class MetaDataDict(dict[str, Any]):
@@ -122,6 +125,8 @@ class ModelIOBase(PluginBase):
         cls.check_file_path(filename=filename)
         data = cls.extract_data_from_model(model, info_keys, result_keys)
         if metadata is not None:
+            if {_CONVENTION, f"{_CONVENTION}_is_none", f"{_CONVENTION}_repr"} & metadata.keys():
+                raise ValueError(f"{_CONVENTION} is reserved for the model's coordinate convention")
             if data["meta"].keys() & metadata.keys():
                 logger.warning("Overwriting existing metadata keys: %s", data["meta"].keys() & metadata.keys())
             data["meta"].update(metadata)
@@ -180,6 +185,8 @@ class ModelIOBase(PluginBase):
         start_time = time.time()
 
         keys = ["coordinate_name", "geometry_name", "error_method_name", "error_func_name"] if structure is None else []
+        if structure is None or structure.coordinate_name == "ShiftEuler":
+            keys.append(_CONVENTION)
         metadata, param_sets, opt_results = cls._read_model(filename, keys, **kwargs)
 
         if structure is not None:
@@ -199,6 +206,19 @@ class ModelIOBase(PluginBase):
         for param_set in param_sets:
             param_set.add_derived(derived_funcs)
         result = ModelResult._from_rows(structure, param_sets, opt_results)
+        if structure.coordinate_name == "ShiftEuler":
+            convention = metadata.get(_CONVENTION)
+            if convention is None:
+                result._shift_euler_convention = None
+                warnings.warn(
+                    "Unmarked ShiftEuler model. Coordinates were loaded unchanged and will be evaluated as "
+                    "world centers. Call resolve_shift_euler(source_frame='rotated') for legacy fast fits "
+                    "or source_frame='world' for world centers.",
+                    UserWarning,
+                    stacklevel=2,
+                )
+            elif convention != result.shift_euler_convention:
+                raise ValueError(f"Unsupported ShiftEuler convention {convention!r}")
         elapsed = time.time() - start_time
         logger.debug("Model loaded from %s in %.2f seconds (n: %d)", filename, elapsed, len(param_sets))
         return result
@@ -371,6 +391,8 @@ class ModelIOBase(PluginBase):
             error_func_name=getattr(model.structure, "error_func_name", None),
         )
         meta_data["model_count"] = len(model)
+        if model.shift_euler_convention is not None:
+            meta_data[_CONVENTION] = model.shift_euler_convention
         return meta_data
 
     @classmethod

@@ -184,8 +184,8 @@ class RotateOnly(_EulerRotation, CoordinateBase):
         return cls.create_parameters(ang1=0.0, ang2=0.0, ang3=0.0)
 
     def jacobian(self, pos: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-        a, b, c = self["angle"]
-        return self.quick_jacobian(a, b, c, pos, seq=self._seq)
+        rotation = EulerAngles.from_euler(self._seq, self["angle"])
+        return rotation.jacobian_euler(pos, self._seq)
 
     @classmethod
     def quick_call(cls, ang1, ang2, ang3, pos, *, seq=None):
@@ -284,9 +284,8 @@ class EulerShift(_EulerRotation, CoordinateBase):
             A tuple of six arrays representing the Jacobian matrices for the transformed positions
             with respect to the translation and rotation parameters.
         """
-        x, y, z = self["pos"]
-        a, b, c = self["angle"]
-        return self.quick_jacobian(x, y, z, a, b, c, pos, seq=self._seq)
+        rotation = EulerAngles.from_euler(self._seq, self["angle"])
+        return self._jacobian(pos, self["pos"], rotation, self._seq)
 
     def __call__(self, pos: np.ndarray) -> np.ndarray:
         """Map world positions to local coordinates."""
@@ -325,10 +324,12 @@ class EulerShift(_EulerRotation, CoordinateBase):
             A dictionary containing the estimated parameters.
         """
         pos = cls.to_3d_array(pos)
-        # Compute the centroid of the positions
         centroid = np.median(pos, axis=0)
+        angles = cls._estimate_angles(pos - centroid)
+        if not cls._world_center:
+            centroid = EulerAngles.from_euler(cls.EulerSeq, angle(angles)).apply(centroid)
         center = {"x": centroid[0], "y": centroid[1], "z": centroid[2]}
-        return center | cls._estimate_angles(pos - centroid)
+        return center | angles
 
     @classmethod
     def quick_call(
@@ -379,8 +380,14 @@ class EulerShift(_EulerRotation, CoordinateBase):
     ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         seq = cls.EulerSeq if seq is None else seq
         rotation = EulerAngles.from_euler(seq, [ang1, ang2, ang3])
+        return cls._jacobian(pos, np.array([x, y, z], dtype=float), rotation, seq)
+
+    @classmethod
+    def _jacobian(
+        cls, pos: np.ndarray, center: np.ndarray, rotation: EulerAngles, seq: str
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         if cls._world_center:
-            pos = Shift(pos, np.array([x, y, z], dtype=float))
+            pos = Shift(pos, center)
             translation = _shift_jacobian(len(pos), rotation.as_matrix())
         else:
             translation = _shift_jacobian(len(pos))

@@ -244,3 +244,23 @@ def test_custom_rotation_plugin_inherits_derived_values(monkeypatch):
     np.testing.assert_allclose(coord(np.eye(3)), expected.T)
     np.testing.assert_allclose(coord.parameters["rot_matrix"], expected)
     np.testing.assert_allclose(coord.jacobian(np.eye(3)), CustomRotation.quick_jacobian(*values, np.eye(3)))
+
+
+@pytest.mark.parametrize("plugin", [EulerShift, ShiftEuler])
+def test_estimate_maps_median_to_origin_in_the_declared_frame(plugin, monkeypatch):
+    angles = {"ang1": 0.4, "ang2": -0.2, "ang3": 0.3}
+    monkeypatch.setattr(plugin, "_estimate_angles", classmethod(lambda cls, pos: angles))
+    center = np.array([0.11, -0.07, 0.08])
+    points = center + np.vstack([np.eye(3), -np.eye(3)])
+    estimate = plugin(**plugin.estimate_parameters(points))
+    np.testing.assert_allclose(estimate(center), np.zeros((1, 3)), atol=1e-14)
+
+
+@pytest.mark.parametrize("plugin", [RotateOnly, EulerShift, ShiftEuler])
+def test_instance_jacobian_is_independent_of_legacy_fast_override(plugin, monkeypatch):
+    points = np.eye(3)
+    values = [0.01] * len(plugin.PN)
+    obj = plugin(*values)
+    expected = obj.jacobian(points)
+    monkeypatch.setattr(plugin, "quick_jacobian", staticmethod(lambda *args: ()))
+    np.testing.assert_allclose(obj.jacobian(points), expected)

@@ -78,18 +78,20 @@ class DirectOutputHandler(logging.Handler):
 @contextmanager
 def _display_logger(name: str) -> Iterator[logging.Logger]:
     """Send preformatted summaries to stdout without changing the caller's logging setup."""
-    display = logging.getLogger(name)
-    level, propagate = display.level, display.propagate
+    host = logging.getLogger(name)
+    # A per-call logger can overlap another summary without ever publishing
+    # its stdout handler or temporary level to other users of this name.
+    display = logging.Logger(name, logging.INFO)
+    display.disabled = host.disabled
+    display.propagate = False
+    display.handlers = host.handlers.copy()
+    display.filters = host.filters.copy()
     handler = DirectOutputHandler()
+    display.addHandler(handler)
     try:
-        display.setLevel(logging.INFO)
-        display.propagate = False
-        display.addHandler(handler)
         yield display
     finally:
         display.removeHandler(handler)
-        display.setLevel(level)
-        display.propagate = propagate
         handler.close()
 
 

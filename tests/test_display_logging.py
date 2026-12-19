@@ -39,3 +39,25 @@ def test_console_summary_restores_display_loggers(discovery_fails, monkeypatch, 
         assert logger.handlers == [handler]
         assert logger.level == logging.ERROR
         assert logger.propagate
+
+
+def test_overlapping_summaries_use_independent_handlers(monkeypatch, capsys):
+    from io import StringIO
+
+    from gal3d.log import _display_logger
+
+    host = logging.getLogger("gal3d.info")
+    output = StringIO()
+    handler = logging.StreamHandler(output)
+    monkeypatch.setattr(host, "handlers", [handler])
+    monkeypatch.setattr(host, "level", logging.ERROR)
+    monkeypatch.setattr(host, "propagate", True)
+
+    with _display_logger(host.name) as first, _display_logger(host.name) as second:
+        first.info("first")
+        second.info("second")
+        assert host.level == logging.ERROR
+        assert host.propagate
+        assert host.handlers == [handler]
+
+    assert capsys.readouterr().out == output.getvalue() == "first\nsecond\n"

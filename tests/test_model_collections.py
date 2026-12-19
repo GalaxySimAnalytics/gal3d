@@ -123,6 +123,14 @@ def test_display_reads_only_visible_costs(render):
     assert Counted.reads == 100
 
 
+def test_display_formats_zero_dimensional_cost_like_a_scalar():
+    structure = StructureCore("RotateOnly", "Ellipsoid")
+    scalar = ModelResult(structure, OptimizeResult(cost=1.5), structure.parameters)
+    array = ModelResult(structure, OptimizeResult(cost=np.array(1.5)), structure.parameters)
+    assert repr(array) == repr(scalar)
+    assert array._repr_html_() == scalar._repr_html_()
+
+
 def test_display_respects_an_overridden_cost_property():
     class ScaledCost(ModelResult):
         @property

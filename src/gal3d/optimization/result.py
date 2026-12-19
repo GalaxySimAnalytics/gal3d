@@ -565,6 +565,8 @@ class ModelResult(Models):
                 c = self._opt_results[idx].cost if type(self).cost is ModelResult.cost else self.cost[idx]
             except IndexError:
                 return "—"
+            if isinstance(c, np.ndarray) and c.ndim == 0:
+                c = c[()]
             if isinstance(c, (int, float, np.number)) and not np.isnan(c):
                 if abs(c) >= 10 ** (nd + 1):
                     return f"{c:.{nd}e}"

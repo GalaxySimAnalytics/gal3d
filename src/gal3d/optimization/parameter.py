@@ -849,6 +849,18 @@ class ConstrainedParameterDict(ParameterDict):
         for name in source.constraint_keys() & self.keys():
             self.add_equal_constraints(**{name: source._equal_constraints[name]})
 
+    def restore_missing_constraints(self, source: "ConstrainedParameterDict") -> None:
+        """Complete legacy rows from caller-supplied rules without replacing stored columns."""
+        missing = [name for name in source.constraint_keys() if name not in self._parameter_names]
+        if not missing:
+            return
+        for name in missing:
+            self[name] = source._constraints_parameters[name]
+            self.add_equal_constraints(**{name: source._equal_constraints[name]})
+        # Preserve the template's argument order and keep extra columns in file order.
+        order = {name: i for i, name in enumerate(source.all_parameter_names)}
+        self._parameter_names.sort(key=lambda name: order.get(name, len(order)))
+
     def get_constraint(self, name: str) -> float:
         """Get the value of a constrained parameter by applying its constraint function."""
         if name in self._equal_constraints:

@@ -772,6 +772,10 @@ class ModelResult(Models):
         """
         Save the model result to an HDF5 file.
 
+        Constrained values are stored per row with equal lower and upper
+        bounds. Python constraint functions are not serialized. Pass the
+        original structure when loading to reuse its rules for further fits.
+
         Parameters
         ----------
         filename : str

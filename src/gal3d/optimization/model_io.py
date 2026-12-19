@@ -9,6 +9,8 @@ import time
 from abc import abstractmethod
 from typing import TYPE_CHECKING, Any, Literal, Union
 
+import numpy as np
+
 from gal3d.plugin import PluginBase, PluginManager
 
 from .optimizer import OptimizeResult
@@ -180,16 +182,18 @@ class ModelIOBase(PluginBase):
         keys = ["coordinate_name", "geometry_name", "error_method_name", "error_func_name"] if structure is None else []
         metadata, param_sets, opt_results = cls._read_model(filename, keys, **kwargs)
 
-        if structure is None:
-            if metadata.get("error_method_name") is None or metadata.get("error_func_name") is None:
-                structure = StructureCore(coordinate=metadata["coordinate_name"], geometry=metadata["geometry_name"])
-            else:
-                structure = Structure3D(
-                    coordinate=metadata["coordinate_name"],
-                    geometry=metadata["geometry_name"],
-                    error_method=metadata["error_method_name"],
-                    error_func=metadata["error_func_name"],
-                )
+        if structure is not None:
+            for param_set in param_sets:
+                param_set.restore_missing_constraints(structure.parameters)
+        elif metadata.get("error_method_name") is None or metadata.get("error_func_name") is None:
+            structure = StructureCore(coordinate=metadata["coordinate_name"], geometry=metadata["geometry_name"])
+        else:
+            structure = Structure3D(
+                coordinate=metadata["coordinate_name"],
+                geometry=metadata["geometry_name"],
+                error_method=metadata["error_method_name"],
+                error_func=metadata["error_func_name"],
+            )
 
         derived_funcs = structure.derived_param_funcs()
         for param_set in param_sets:
@@ -388,22 +392,31 @@ class ModelIOBase(PluginBase):
         dict[str, Any]
             The extracted parameters and info.
         """
-        param_data = {}
-        param_names = list(model.keys())
-        for i in param_names:
-            param_data[i] = model[i]
-            param_data[f"{i}_lb"] = model[f"{i}_lb"]
-            param_data[f"{i}_ub"] = model[f"{i}_ub"]
-            param_data[f"{i}_err"] = model[f"{i}_err"]
+        # Persist the same complete snapshots used by model[index]. Equality
+        # rules become values with equal bounds in the existing column format.
+        rows = [
+            row.structure_parameters if isinstance(row, Parameters) and row.constraint_keys() else row
+            for row in model._param_sets
+        ]
+        param_names = list(rows[0]) if rows else []
+        param_data: dict[str, Any] = {}
+        for name in param_names:
+            column = [row[name] for row in rows]
+            param_data[name] = np.asarray(column)
+            for field in ("lb", "ub", "err"):
+                param_data[f"{name}_{field}"] = np.asarray([getattr(value, field) for value in column])
 
         info_names = []
-        for i in info_keys:
+        for name in info_keys:
             try:
-                info = [param_set.get_info(i) for param_set in model._param_sets]
-                param_data[i] = info
-                info_names.append(i)
-            except KeyError:
-                logger.warning("Info key '%s' not found in full parameter sets.", i)
+                info = [param_set.get_info(name) for param_set in model._param_sets]
+            except (KeyError, AttributeError):
+                logger.warning("Info key '%s' not found in full parameter sets.", name)
+                continue
+            if name in param_data or name in {"param_names", "info_names"}:
+                raise ValueError(f"Info key '{name}' conflicts with an existing model column.")
+            param_data[name] = info
+            info_names.append(name)
 
         param_data["param_names"] = param_names
         param_data["info_names"] = info_names

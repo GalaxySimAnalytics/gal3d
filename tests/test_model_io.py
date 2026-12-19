@@ -154,3 +154,71 @@ def test_legacy_rows_and_generic_plugin_loader(tmp_path, monkeypatch, row_names)
         assert type(model.structure) is StructureCore
         np.testing.assert_array_equal(model["b"], radii * 0.75)
         np.testing.assert_array_equal(model.cost, model["a"] * 10)
+
+
+def test_constrained_rows_round_trip_as_evaluated_parameters(tmp_path):
+    path = str(tmp_path / "constrained.h5")
+    structure = Structure3D("RotateOnly", "Ellipsoid", "sums_dev", "isodensity_fcall")
+    structure.parameters.fix_parameters(ang3=0.25)
+    structure.parameters.add_equal_constraints(eps_bc=lambda p: p["a"] / 10)
+    model = _row(structure, 1) + _row(structure, 2)
+    model.save_to_file(path)
+    columns = HDF5ModelIO.load_columns(path, ["ang3", "eps_bc", "eps_bc_lb", "eps_bc_ub"])
+    np.testing.assert_array_equal(columns["ang3"], [0.25, 0.25])
+    for key in ("eps_bc", "eps_bc_lb", "eps_bc_ub"):
+        np.testing.assert_allclose(columns[key], [0.1, 0.2])
+
+    loaded = HDF5ModelIO.load(path)
+    for key in ("ang3", "a", "a_err", "eps_bc", "c"):
+        np.testing.assert_allclose(loaded[key], model[key])
+    for idx in range(2):
+        points = np.eye(3)
+        np.testing.assert_allclose(loaded[idx](points), model[idx](points))
+    assert "ang3" not in model.keys()
+    assert "eps_bc" not in model.keys()
+
+
+def test_legacy_missing_columns_can_use_explicit_structure_constraints(tmp_path):
+    path = str(tmp_path / "legacy-fixed.h5")
+    structure = StructureCore("RotateOnly", "Ellipsoid")
+    _row(structure, 2).save_to_file(path)
+    with h5py.File(path, "a") as file:
+        params = file["parameters"]
+        params.attrs["param_names"] = [n for n in params.attrs["param_names"] if n not in {"ang3", "eps_bc"}]
+        for name in ("ang3", "eps_bc"):
+            for suffix in ("", "_lb", "_ub", "_err"):
+                del params[name + suffix]
+
+    structure.parameters.fix_parameters(ang3=0.25)
+    structure.parameters.add_equal_constraints(eps_bc=lambda p: p["a"] / 10)
+    loaded = HDF5ModelIO.load(path, structure=structure)
+    np.testing.assert_array_equal(loaded["ang3"], [0.25])
+    np.testing.assert_allclose(loaded["eps_bc"], [0.2])
+    assert loaded[0].parameters["ang3"] == 0.25
+    assert "ang3" not in loaded[0].parameters
+    assert loaded["a_err"][0] == 0.2
+    assert structure.parameters["a"] == 3.0
+    restored_path = str(tmp_path / "restored.h5")
+    loaded.save_to_file(restored_path)
+    assert list(HDF5ModelIO.load(restored_path).keys()) == structure.parameters.all_parameter_names
+
+
+def test_plain_optimizer_parameter_dict_remains_serializable(tmp_path):
+    from gal3d.optimization.parameter import ParameterDict
+
+    path = str(tmp_path / "optimizer.h5")
+    structure = StructureCore("RotateOnly", "Ellipsoid")
+    opt = OptimizeResult(cost=1.0, params=ParameterDict(structure.parameters))
+    ModelResult(structure, opt, opt.params).save_to_file(path, info_keys=())
+    assert HDF5ModelIO.load(path)[0].parameters["a"] == 3.0
+
+
+def test_conflicting_info_column_cannot_overwrite_existing_model(tmp_path):
+    path = str(tmp_path / "existing.h5")
+    structure = StructureCore("RotateOnly", "Ellipsoid")
+    _row(structure, 1).save_to_file(path)
+    structure.parameters.fix_parameters(ang3=0.25)
+    structure.parameters.add_info(ang3=15)
+    with pytest.raises(ValueError, match="ang3"):
+        _row(structure, 2).save_to_file(path, info_keys=("ang3",), overwrite=True)
+    assert HDF5ModelIO.load(path)["a"][0] == 1

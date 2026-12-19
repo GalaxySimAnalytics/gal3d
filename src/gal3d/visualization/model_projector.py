@@ -20,7 +20,7 @@ from gal3d.util.func_cache import CacheDict
 
 from .image import ImageData
 
-__all__ = ["ModelProjectorBase", "ModelProjector"]
+__all__ = ["ModelProjectorBase", "ModelProjector", "ImageData"]
 
 logger = logging.getLogger("gal3d.visualization.model_projector")
 

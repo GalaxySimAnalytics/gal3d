@@ -9,9 +9,9 @@ from gal3d.plugin import PluginBase, PluginManager
 from gal3d.visualization.model_projector_plugins.projector_line_integration import ProjectorLineIntegration
 from gal3d.visualization.model_projector_plugins.projector_sph_grid import ProjectorSphGrid
 
-from .image import ImageData
+from .image import ImageData as ImageData
 
-__all__ = ["ModelProjectorBase", "ModelProjector"]
+__all__ = ["ModelProjectorBase", "ModelProjector", "ImageData"]
 
 Image_F = TypeVar("Image_F", bound=Callable[..., Any])
 

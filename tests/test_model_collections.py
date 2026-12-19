@@ -121,3 +121,15 @@ def test_display_reads_only_visible_costs(render):
     Counted.reads = 0
     render(many.head(100))
     assert Counted.reads == 100
+
+
+def test_display_respects_an_overridden_cost_property():
+    class ScaledCost(ModelResult):
+        @property
+        def cost(self):
+            return 100 * super().cost
+
+    structure = StructureCore("RotateOnly", "Ellipsoid")
+    row = ScaledCost(structure, OptimizeResult(cost=2.5), structure.parameters)
+    assert "250.000" in repr(row)
+    assert "250.000" in row._repr_html_()

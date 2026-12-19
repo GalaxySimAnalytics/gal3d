@@ -561,7 +561,8 @@ class ModelResult(Models):
     def _extra_cell(self, idx: int, col: str, nd: int) -> str:
         if col == "cost":
             try:
-                c = self._opt_results[idx].cost
+                # Only the built-in property is a direct projection of the stored rows.
+                c = self._opt_results[idx].cost if type(self).cost is ModelResult.cost else self.cost[idx]
             except IndexError:
                 return "—"
             if isinstance(c, (int, float, np.number)) and not np.isnan(c):

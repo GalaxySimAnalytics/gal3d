@@ -55,7 +55,7 @@ version = {attr = "gal3d.__version__"}
 where = ["src"]
 
 [tool.setuptools.package-data]
-"gal3d" = ["*.pyi"]
+"gal3d" = ["py.typed", "*.pyi"]
 
 
 

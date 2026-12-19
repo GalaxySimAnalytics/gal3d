@@ -1,4 +1,6 @@
 recursive-include src *.py *.pyx *.pxi *.pyi *.c *.h *.cpp *.hpp
+include src/gal3d/py.typed
+recursive-include .tools *.py
 recursive-include tests *.py
 recursive-include docs *.md
 include pyproject.toml

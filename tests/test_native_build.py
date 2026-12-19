@@ -2,12 +2,20 @@
 
 from importlib import import_module
 from importlib.machinery import EXTENSION_SUFFIXES
+from importlib.resources import files
 from pathlib import Path
 
 import pytest
 
 SRC = Path(__file__).resolve().parents[1] / "src"
 NATIVE_MODULES = sorted(".".join(p.relative_to(SRC).with_suffix("").parts) for p in (SRC / "gal3d").rglob("*.pyx"))
+
+
+def test_package_exposes_type_information():
+    package = files("gal3d")
+    assert (package / "py.typed").is_file()
+    for stub in (SRC / "gal3d").rglob("*.pyi"):
+        assert (package / stub.relative_to(SRC / "gal3d").as_posix()).is_file(), stub
 
 
 @pytest.mark.parametrize("module", NATIVE_MODULES)

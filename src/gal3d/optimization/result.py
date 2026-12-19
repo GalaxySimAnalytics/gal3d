@@ -732,14 +732,18 @@ class ModelResult(Models):
         if not isinstance(other, ModelResult):
             raise TypeError(f"{other} is not a ModelResult type")
 
-        if not self._structure.is_equal(other._structure):
-            raise ValueError(f"{other} has a different structure")
+        return self._join_with([other])
 
-        # Create a new copy of self
-        combined = self.__copy__()
-        # Append the other's parameters and results
-        combined._param_sets.extend(other._param_sets)
-        combined._opt_results.extend(other._opt_results)
+    def _join_with(self, others: list["ModelResult"]) -> "ModelResult":
+        """Copy the first collection once, preserving its structure and cached attribute names."""
+        combined = self
+        for other in others:
+            if not self._structure.is_equal(other._structure):
+                raise ValueError(f"{other} has a different structure")
+            if combined is self:
+                combined = self.__copy__()
+            combined._param_sets.extend(other._param_sets)
+            combined._opt_results.extend(other._opt_results)
         return combined
 
     def save_to_file(
@@ -832,6 +836,17 @@ class EmptyModelResult(ModelResult):
 
     def __bool__(self):
         return False
+
+
+def combine_results(results: list[ModelResult]) -> ModelResult:
+    """Combine fitted rows in order, preserving Python addition for plugin-defined results."""
+    if not results:
+        return EmptyModelResult()
+    first, *others = results
+    if any(type(result) is not ModelResult for result in results):
+        # Respect empty-result identity and plugin overrides of __add__ or __radd__.
+        return sum(others, first)
+    return first._join_with(others)
 
 
 class FreeModel(Models):

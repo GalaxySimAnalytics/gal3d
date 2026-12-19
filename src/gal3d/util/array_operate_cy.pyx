@@ -9,9 +9,8 @@ from cython.parallel import prange
 
 cimport cython
 
-from gal3d.configuration import config
+include "../_threads.pxi"
 
-#openmp.omp_set_num_threads(num_threads)
 
 np.import_array()
 
@@ -32,9 +31,6 @@ __all__ = [
 ctypedef fused DTYPE_t:
     np.float32_t
     np.float64_t
-
-cdef int get_num_threads():
-    return config.general.number_of_threads
 
 @cython.cdivision(True)
 cpdef double RobustLength2d(double v0, double v1):

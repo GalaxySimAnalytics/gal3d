@@ -11,7 +11,7 @@ from libc.math cimport cos, pi, sin, sqrt
 import cython
 from cython.parallel import prange
 
-from gal3d import config
+include "../../_threads.pxi"
 
 # Import dependencies
 from ...point.util import abc_vect
@@ -22,10 +22,6 @@ from ...util.array_operate_cy import (
     unit_vector3d,
     vector_length3d,
 )
-
-# For OpenMP configuration
-cdef int get_num_threads():
-    return config.general.number_of_threads
 
 # Define numpy data types
 DTYPE = np.float64

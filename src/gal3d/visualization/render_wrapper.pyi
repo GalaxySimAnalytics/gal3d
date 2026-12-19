@@ -33,5 +33,5 @@ def get_render_image(
     kernel: PyCubicSplineSmoothingKernel | PyCubicSplineSmoothingKernelFloat,
     subsample_nx: int,
     subsample_ny: int,
-    numthreads: int = ...,
+    numthreads: int | None = ...,
 ) -> PyRenderImage | PyRenderImageFloat: ...

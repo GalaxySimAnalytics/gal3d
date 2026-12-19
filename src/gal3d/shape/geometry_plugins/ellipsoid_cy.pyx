@@ -7,32 +7,12 @@ from cython.parallel import prange
 cimport cython
 
 
-
-from gal3d import config
+include "../../_threads.pxi"
 
 # Initialize numpy
 np.import_array()
 
-cdef int get_num_threads():
-    return config.general.number_of_threads
-
 # -------------------- Utility functions--------------------
-
-@cython.boundscheck(False)
-@cython.wraparound(False)
-cdef np.ndarray[np.float64_t, ndim=1] vector_length3d(np.ndarray[np.float64_t, ndim=2] pos):
-    """Calculate the length of 3D vectors."""
-    cdef int n = pos.shape[0]
-    cdef np.ndarray[np.float64_t, ndim=1] result = np.zeros(n, dtype=np.float64)
-    cdef double x, y, z
-    cdef int i
-    cdef int num_threads = get_num_threads()
-    for i in prange(n, nogil=True, schedule='static', num_threads=num_threads):
-        x = pos[i, 0]
-        y = pos[i, 1]
-        z = pos[i, 2]
-        result[i] = sqrt(x*x + y*y + z*z)
-    return result
 
 @cython.boundscheck(False)
 @cython.wraparound(False)

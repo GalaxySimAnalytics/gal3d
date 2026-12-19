@@ -34,4 +34,6 @@ class CacheDict(OrderedDict[K, V]):
 
     def _trim(self) -> None:
         while len(self) > self.cache_len:
-            self.popitem(last=False)
+            # Python 3.10 OrderedDict.popitem calls our order-changing
+            # __getitem__ after unlinking the key. Eviction needs no lookup.
+            del self[next(iter(self))]

@@ -1,349 +1,144 @@
+"""Generate or verify plugin lookup overloads in the checked-in manager stubs."""
+
+import argparse
+import ast
 import inspect
-import re
 import subprocess
 import sys
+from importlib import import_module
 from pathlib import Path
-from typing import Type
+from tempfile import TemporaryDirectory
 
 from _log_utils import logger
+from mypy import stubgen
+
+from gal3d.configuration import DEFAULT_PLUGIN_MODULES
 from gal3d.plugin import PluginManager, PluginManagerRegistry
 
-
-def _find_package_root(file_path: Path, top_pkg: str) -> Path:
-    """
-    Find the directory to pass to stubgen -o so that it recreates 'top_pkg/.../module.pyi'
-    next to the original sources (e.g. src).
-    """
-    p = file_path.parent
-    while p != p.parent:
-        if (p / top_pkg).exists():
-            return p
-        p = p.parent
-    # Fallback: place into the directory of the module file (no package tree rebuild)
-    return file_path.parent
-
-def _ruff_fix(pyi_path: Path) -> None:
-    """Run ruff check --fix and ruff format on the given .pyi file to normalize imports.
-
-    Uses ``uv run ruff`` so that ruff is found from the project virtual environment,
-    matching the project convention (e.g. ``uv run ruff check src/gal3d``).
-    """
-    for args in (
-        ["check", "--fix", str(pyi_path)],
-        ["format", str(pyi_path)],
-    ):
-        try:
-            subprocess.run(
-                ["uv", "run", "ruff", *args],
-                check=True,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
-        except (FileNotFoundError, subprocess.CalledProcessError):
-            pass  # ruff not available or failed, skip silently
-
-def _ensure_typing_imports(lines: list[str]) -> None:
-    """Ensure Literal and overload are importable from typing.
-
-    Rather than precisely merging existing typing imports, we add individual
-    import lines for any missing names. ruff --fix will merge and sort them.
-    """
-    for name in ("Literal", "overload"):
-        # Check if 'name' is already imported from typing
-        if any(re.search(rf"\bimport\b.*\b{name}\b", lne) for lne in lines):
-            continue
-        # Append a bare import line; ruff will merge it later
-        insert_at = 0
-        for i, l in enumerate(lines):
-            if l.startswith(("from ", "import ")):
-                insert_at = i + 1
-        lines.insert(insert_at, f"from typing import {name}\n")
+ROOT = Path(__file__).resolve().parents[1]
+SRC = ROOT / "src"
 
 
-def _has_import(lines: list[str], cls_name: str) -> bool:
-    """Return True only when cls_name is present in a real import statement."""
-    import_re = re.compile(rf"^from\s+\S+\s+import\s+.*\b{re.escape(cls_name)}\b")
-    alias_re = re.compile(rf"^import\s+\S+\s+as\s+{re.escape(cls_name)}\b")
-    bare_re = re.compile(rf"^import\s+{re.escape(cls_name)}\b")
-    return any(
-        import_re.match(line) or alias_re.match(line) or bare_re.match(line)
-        for line in lines
-        if line.startswith(("from ", "import "))
-    )
-
-
-def _ensure_plugin_imports(lines: list[str], imports: list[str]) -> None:
-    """Insert plugin class imports if not already present.
-
-    Import order does NOT matter here — ruff will sort everything after.
-    """
-    insert_at = 0
-    for i, l in enumerate(lines):
-        if l.startswith(("from ", "import ")):
-            insert_at = i + 1
-
-    for imp in imports:
-        # Extract 'ClassName' from 'from x.y import ClassName'
-        cls_name = imp.rsplit(" ", 1)[-1]
-        if not _has_import(lines, cls_name):
-            lines.insert(insert_at, imp + "\n")
-            insert_at += 1
-
-_TYPING_NAMES = frozenset({
-    "Union", "Optional", "Tuple", "List", "Dict", "Set", "FrozenSet",
-    "Callable", "Iterator", "Generator", "Type", "ClassVar", "Final",
-    "Annotated", "Concatenate",
-})
-
-
-def _fix_type_aliases(lines: list[str], src_path: Path) -> None:
-    """Fix bare ``Name: TypeAlias`` declarations in the ``.pyi``.
-
-    ``stubgen`` drops the RHS when all referenced types are forward-reference
-    strings; this function restores those values by reading the source ``.py``.
-
-    Only single-line ``TypeAlias`` assignments are supported.
-    """
-    src_text = src_path.read_text(encoding="utf-8")
-
-    # Collect all  NAME: TypeAlias = <expr>  assignments from the source
-    alias_re = re.compile(
-        r'^([A-Za-z_]\w*)\s*:\s*TypeAlias\s*=\s*(.+)$',
-        re.MULTILINE,
-    )
-    aliases: dict[str, str] = {}
-    for m in alias_re.finditer(src_text):
-        name, rhs = m.group(1), m.group(2).strip()
-        # Strip forward-reference quotes: "ClassName" → ClassName
-        rhs = re.sub(r'"([A-Za-z_]\w*)"', r'\1', rhs)
-        rhs = re.sub(r"'([A-Za-z_]\w*)'", r'\1', rhs)
-        aliases[name] = rhs
-
-    if not aliases:
-        return
-
-    # Patch bare 'NAME: TypeAlias' lines (no RHS) in the .pyi
-    bare_re = re.compile(r'^(\s*)([A-Za-z_]\w*)\s*:\s*TypeAlias\s*$')
-    for i, line in enumerate(lines):
-        bare_match = bare_re.match(line)
-        if bare_match and bare_match.group(2) in aliases:
-            name = bare_match.group(2)
-            lines[i] = f'{bare_match.group(1)}{name}: TypeAlias = {aliases[name]}\n'
-
-    # Ensure any typing-module names used in the injected RHS are imported
-    all_rhs = " ".join(aliases.values())
-    needed = {n for n in _TYPING_NAMES if re.search(rf'\b{n}\b', all_rhs)}
-    if not needed:
-        return
-
-    existing = "".join(lines)
-    insert_at = 0
-    for idx, lne in enumerate(lines):
-        if lne.startswith(("from ", "import ")):
-            insert_at = idx + 1
-    for name in sorted(needed):
-        if any(re.search(rf"\bimport\b.*\b{name}\b", lne) for lne in lines):
-            continue
-        lines.insert(insert_at, f"from typing import {name}\n")
-        insert_at += 1
-
-def _class_block_range(lines: list[str], cls_name: str) -> tuple[int, int, int]:
-    """
-    Return (start_index, end_index, body_indent) for class cls_name in given lines.
-    end_index points to the first line after the class block (insertion point).
-    """
-    start = -1
-    for i, l in enumerate(lines):
-        if not l.startswith("class "):
-            continue
-        rest = l[len("class "):]
-        name = rest.split("(", 1)[0].split(":", 1)[0].strip()
-        if name == cls_name:
-            start = i
-            break
-    if start < 0:
-        return -1, -1, 4
-    # find body indent
-    j = start + 1
-    body_indent = 4
-    while j < len(lines) and lines[j].strip() == "":
-        j += 1
-    if j < len(lines):
-        body_indent = len(lines[j]) - len(lines[j].lstrip(" "))
-    # find end (dedent)
-    k = j
-    while k < len(lines):
-        s = lines[k].strip()
-        if s != "":
-            indent = len(lines[k]) - len(lines[k].lstrip(" "))
-            if indent < body_indent:
-                break
-        k += 1
-    return start, k, body_indent
-
-
-def _inject_overloads(lines: list[str], mgr_name: str, overloads: list[str]) -> None:
-    """Inject overload methods into the manager class body if not already present."""
-    if not overloads:
-        return
-    start, end, body_indent = _class_block_range(lines, mgr_name)
-    if start < 0:
-        lines += [f"\nclass {mgr_name}:\n"] + overloads
-        return
-
-    # If the class is a single-line stub: "class X(...): ...", expand it
-    header_line = lines[start]
-    after_colon = header_line.split(":", 1)[1] if ":" in header_line else ""
-    if after_colon.strip() in ("...", "pass"):
-        prefix = header_line.split(":", 1)[0]
-        lines[start] = prefix + ":\n"
-        lines.insert(start + 1, " " * 4 + "...\n")
-        start, end, body_indent = _class_block_range(lines, mgr_name)
-
-    # Filter out overloads already present in the class block
-    class_block = "".join(lines[start:end])
-    todo = []
-    for chunk in overloads:
-        if "Literal[" in chunk:
-            # Named overload: deduplicate via the Literal value
-            lit = chunk.split("Literal[", 1)[1].split("]", 1)[0]
-            if lit in class_block:
-                continue
-        else:
-            # Fallback (str) overload: deduplicate via the def-line signature
-            def_line = next(
-                (ln.strip() for ln in chunk.splitlines() if ln.strip().startswith("def ")),
-                None,
-            )
-            if def_line and def_line in class_block:
-                continue
-        todo.append(chunk)
-    if not todo:
-        return
-
-    # Remove placeholder "..." body line before inserting methods
-    body_start = start + 1
-    if body_start < len(lines) and lines[body_start].strip() == "...":
-        del lines[body_start]
-        end -= 1
-
-    # Ensure a blank line before injected methods if body not empty
-    insert_lines: list[str] = []
-    if any(lines[i].strip() for i in range(start + 1, end)):
-        insert_lines.append("\n")
-    insert_lines += todo
-
-    lines[end:end] = insert_lines
-
-
-def _run_stubgen_for_module(module_name: str, out_root: Path) -> Path:
-    """
-    Run stubgen for a module and return the path to the generated .pyi.
-    """
-    out_root.mkdir(parents=True, exist_ok=True)
-
-    tried: list[list[str]] = []
-    for cmd in (
-        ["stubgen", "-m", module_name, "-o", str(out_root), "--include-docstrings"],
-        [sys.executable, "-m", "mypy.stubgen", "-m", module_name, "-o", str(out_root), "--include-docstrings"],
-    ):
-        tried.append(cmd)
-        try:
-            subprocess.run(cmd, check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-            break
-        except (FileNotFoundError, subprocess.CalledProcessError):
-            continue
-    else:
-        try:
-            import mypy.stubgen as _stubgen  # type: ignore
-            try:
-                _stubgen.main(["-m", module_name, "-o", str(out_root), "--include-docstrings"])
-            except SystemExit as e:
-                if e.code not in (0, None):
-                    raise RuntimeError(f"stubgen failed for {module_name} with exit code {e.code}")
-        except Exception as e:
-            cmds = "\n".join(" ".join(c) for c in tried)
-            raise RuntimeError(
-                f"stubgen not available or failed for {module_name}.\n"
-                f"Tried commands:\n{cmds}\n"
-                f"Hint: pip install -U mypy"
-            ) from e
-
-    parts = module_name.split(".")
-    rel_dir = out_root.joinpath(*parts[:-1]) if len(parts) > 1 else out_root
-    pyi_path = rel_dir / (parts[-1] + ".pyi")
-    if not pyi_path.exists():
-        pkg_init = rel_dir / "__init__.pyi"
-        if pkg_init.exists():
-            pyi_path = pkg_init
-        else:
-            raise FileNotFoundError(f"Generated stub not found: {pyi_path}")
-    return pyi_path
-
-
-def gen_manager_pyi(manager: Type[PluginManager]) -> None:
+def _plugins(manager: type[PluginManager]) -> dict[str, type]:
+    """Require even the adapters whose optional imports are guarded at runtime."""
     plugins = manager.all_plugins()
-    names = sorted(plugins)
-    plugin_list = ", ".join(names) if names else "(none)"
-    logger.step(f"{manager.__name__}  [{len(plugins)} plugin(s): {plugin_list}]")
-
-    module_name = manager.__module__
-    src_file = inspect.getsourcefile(manager)
-    if not src_file:
-        raise RuntimeError(f"Cannot locate source for {manager}")
-    src_path = Path(src_file)
-    top_pkg = module_name.split(".")[0]
-    out_root = _find_package_root(src_path, top_pkg)
-
-    pyi_path = _run_stubgen_for_module(module_name, out_root)
-    logger.item(f"Stub: {pyi_path}")
-
-    # Build plugin import lines and overloads (sorted = deterministic)
-    imports: list[str] = []
-    overloads_get: list[str] = []
-    for pname in names:
-        cls = plugins[pname]
-        cls_name = cls.__name__
-        imports.append(f"from {cls.__module__} import {cls_name}")
-        overloads_get.append(
-            "    @overload\n"
-            "    @classmethod\n"
-            f"    def get_plugin(cls, name: Literal[\"{pname}\"]) -> type[{cls_name}]: ...\n"
+    package = import_module(manager._plugin_module)
+    declarations = ast.parse(inspect.getsource(package))
+    optional = {
+        item.asname or item.name
+        for block in declarations.body
+        if isinstance(block, ast.Try)
+        for stmt in block.body
+        if isinstance(stmt, ast.ImportFrom) and stmt.level
+        for item in stmt.names
+    }
+    missing = optional.difference(plugins)
+    if missing:
+        raise SystemExit(
+            f"Missing optional plugins {', '.join(sorted(missing))}. "
+            "Install the optimizer extra before generating stubs."
         )
-    # Fallback overload always last
-    overloads_get.append(
-        "    @overload\n"
-        "    @classmethod\n"
-        f"    def get_plugin(cls, name: str) -> type[{manager._base_class.__name__}]: ...\n"
-    )
+    return plugins
 
-    text = pyi_path.read_text(encoding="utf-8")
+
+def _restore_aliases(source: Path, stub: ast.Module, lines: list[str]) -> list[str]:
+    """Restore the RHS that stubgen drops for aliases made entirely of forward references."""
+    bare = {
+        node.target.id: node
+        for node in stub.body
+        if isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and ast.unparse(node.annotation) == "TypeAlias"
+        and node.value is None
+    }
+    if not bare:
+        return []
+
+    original = ast.parse(source.read_text(encoding="utf-8"))
+    for node in original.body:
+        if isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name) and node.target.id in bare:
+            target = bare.pop(node.target.id)
+            lines[target.lineno - 1 : target.end_lineno] = [ast.unparse(node) + "\n"]
+    if bare:
+        raise ValueError(f"Unable to restore type aliases in {source}: {sorted(bare)}")
+
+    # The alias may use names absent from the rest of the stub. Ruff removes unused imports.
+    return [ast.unparse(node) for node in original.body if isinstance(node, ast.ImportFrom) and node.module == "typing"]
+
+
+def _add_lookups(manager: type[PluginManager], source: Path, output: Path) -> None:
+    """Add precise overloads to the class in fresh stubgen output, preserving its docstrings."""
+    text = output.read_text(encoding="utf-8")
+    stub = ast.parse(text)
     lines = text.splitlines(keepends=True)
+    cls = next(node for node in stub.body if isinstance(node, ast.ClassDef) and node.name == manager.__name__)
+    imports = _restore_aliases(source, stub, lines)
+    imports.append("from typing import Literal, overload")
 
-    _ensure_typing_imports(lines)
-    _fix_type_aliases(lines, src_path)
-    _ensure_plugin_imports(lines, imports)
-    _inject_overloads(lines, manager.__name__, overloads_get)
+    signatures = []
+    for name, plugin in sorted(_plugins(manager).items()):
+        imports.append(f"from {plugin.__module__} import {plugin.__name__}")
+        signatures.append((f"Literal[{name!r}]", plugin.__name__))
+    signatures.append(("str", manager._base_class.__name__))
 
-    pyi_path.write_text("".join(lines), encoding="utf-8")
+    # A class without a docstring or methods may have the inline body `class Manager(...): ...`.
+    if cls.lineno == cls.end_lineno:
+        lines[cls.lineno - 1] = lines[cls.lineno - 1].rsplit(":", 1)[0] + ":\n"
+    lines[cls.end_lineno : cls.end_lineno] = ["\n"] + [
+        f"    @overload\n    @classmethod\n    def get_plugin(cls, name: {argument}) -> type[{result}]: ...\n"
+        for argument, result in signatures
+    ]
+    output.write_text("\n".join(imports) + "\n" + "".join(lines), encoding="utf-8")
 
-    # Delegate import sorting/formatting to ruff — this makes the output
-    # identical to what pre-commit ruff would produce, so git sees no diff.
-    _ruff_fix(pyi_path)
 
-    logger.success(f"Patched {pyi_path}")
+def _generate(directory: Path) -> dict[Path, Path]:
+    managers = PluginManagerRegistry.all_managers()
+    missing = DEFAULT_PLUGIN_MODULES - {manager.__module__ for manager in managers.values()}
+    if missing:
+        raise SystemExit(f"Failed to discover plugin managers in {sorted(missing)}")
+
+    modules = {name: Path(*name.split(".")).with_suffix(".pyi") for name in sorted(DEFAULT_PLUGIN_MODULES)}
+    # Importing the modules keeps the declared __all__ order. The in-process
+    # entry point works with both pure-Python and compiled mypy wheels.
+    args = ["--include-docstrings", "-o", str(directory)]
+    for module in modules:
+        args.extend(["-m", module])
+    stubgen.main(args)
+    for name, manager in sorted(managers.items()):
+        if manager.__module__ in modules:
+            path = modules[manager.__module__]
+            logger.step(name)
+            _add_lookups(manager, SRC / path.with_suffix(".py"), directory / path)
+
+    outputs = {SRC / path: directory / path for path in modules.values()}
+    files = [str(path) for path in outputs.values()]
+    # PYI020 unquotes forward references in stubs without touching Literal strings.
+    for command in (["check", "--fix", "--extend-select", "PYI020"], ["format"]):
+        subprocess.run([sys.executable, "-m", "ruff", *command, "--quiet", *files], cwd=ROOT, check=True)
+    return outputs
 
 
 def main() -> None:
-    logger.header("gal3d plugin stub generator")
-    mgrs = PluginManagerRegistry.all_managers()
-    if not mgrs:
-        logger.warning("No plugin managers registered.")
-        return
-    logger.step(f"{len(mgrs)} plugin manager(s) to process")
-    for name in sorted(mgrs):
-        gen_manager_pyi(mgrs[name])
-    logger.summary(f"All {len(mgrs)} manager stub(s) patched")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--check", action="store_true", help="Fail on stale stubs without modifying the source tree.")
+    args = parser.parse_args()
+    out = ROOT / "out"
+    out.mkdir(exist_ok=True)
+    with TemporaryDirectory(dir=out) as tmp:
+        outputs = _generate(Path(tmp))
+        changed = []
+        for target, generated in sorted(outputs.items()):
+            content = generated.read_text(encoding="utf-8")
+            if not target.exists() or target.read_text(encoding="utf-8") != content:
+                changed.append(target.relative_to(ROOT))
+                if not args.check:
+                    target.write_text(content, encoding="utf-8")
+        if args.check and changed:
+            for path in changed:
+                logger.error(f"Stale stub: {path}")
+            raise SystemExit("Run make stubs to update the plugin stubs.")
+        logger.summary(f"Checked {len(outputs)} manager stubs, updated {len(changed)}")
+
 
 if __name__ == "__main__":
     main()

@@ -5,8 +5,14 @@ Module for defining and manipulating 3D shapes.
 
 import logging
 from collections.abc import Callable, Sequence
+from copy import copy
 from types import MethodType
 from typing import TYPE_CHECKING, Any, Union
+
+try:
+    from typing import Self  # type: ignore[attr-defined]
+except ImportError:
+    from typing_extensions import Self
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
@@ -78,18 +84,11 @@ class StructureCore:
         derived_funcs.update(self._geometry.derived_param_funcs())
         return derived_funcs
 
-    def copy(self) -> "StructureCore":
-        """
-        Create a deep copy of the StructureCore instance.
-
-        Returns
-        -------
-        StructureCore
-            A new StructureCore instance with the same coordinate, geometry, and parameters.
-        """
-        new_instance = StructureCore(coordinate=self._coordinate, geometry=self._geometry)
-        new_instance.parameters = self.parameters.copy()
-        return new_instance
+    def copy(self) -> Self:
+        """Preserve the concrete structure and copy its parameters independently."""
+        clone = copy(self)
+        clone.parameters = self.parameters.copy()
+        return clone
 
     def _component_repr(self) -> str:
         """Render both components with all parameter values, including fixed ones."""
@@ -218,7 +217,7 @@ class StructureCore:
             incoming.pop(name, None)
         self.parameters = self.parameters + incoming
 
-    def clone_with_parameters(self: "StructureCore", *args: Any, **kwargs: Any) -> "StructureCore":
+    def clone_with_parameters(self, *args: Any, **kwargs: Any) -> Self:
         """
         Create a new StructureCore with given parameters.
 
@@ -1009,24 +1008,22 @@ class StructureError:
         }
 
     def _copy_error_state_to(self, target: "StructureError") -> None:
-        """Rebind our own method, preserving external receivers and the original function."""
-        target.use_ln_error = self.use_ln_error
-        method = self._error_method
-        if isinstance(method, MethodType) and method.__self__ is self:
-            target._error_method = MethodType(method.__func__, target)
+        """Rebind only our own callbacks, retaining external receivers and registered aliases."""
 
-    def copy(self) -> "StructureError":
-        """
-        Create a deep copy of the StructureError instance.
+        def rebind(callback: Callable) -> Callable:
+            if isinstance(callback, MethodType) and callback.__self__ is self:
+                return MethodType(callback.__func__, target)
+            return callback
 
-        Returns
-        -------
-        StructureError
-            A new StructureError instance with the same error function and method.
-        """
-        new_instance = StructureError(error_func=self._error_func, error_method=self._error_method)
-        self._copy_error_state_to(new_instance)
-        return new_instance
+        target._error_func = rebind(self._error_func)
+        target._error_method = rebind(self._error_method)
+        target._error_params = self._error_params.copy()
+
+    def copy(self) -> Self:
+        """Preserve the concrete error evaluator and bind its callbacks to the copy."""
+        clone = copy(self)
+        self._copy_error_state_to(clone)
+        return clone
 
     def _latex_str_(self) -> str:
         """
@@ -1163,25 +1160,11 @@ class Structure3D(StructureCore, StructureError):
         """
         return StructureCore.available_options() | StructureError.available_options()
 
-    def copy(self) -> "Structure3D":
-        """
-        Create a deep copy of the Structure3D instance.
-
-        Returns
-        -------
-        Structure3D
-            A new Structure3D instance with the same coordinate, geometry,
-            error function, error method, and parameters.
-        """
-        new_instance = Structure3D(
-            coordinate=self._coordinate,
-            geometry=self._geometry,
-            error_func=self._error_func,
-            error_method=self._error_method,
-        )
-        new_instance.parameters = self.parameters.copy()
-        self._copy_error_state_to(new_instance)
-        return new_instance
+    def copy(self) -> Self:
+        """Copy the structure with independent parameters and locally bound error callbacks."""
+        clone = super().copy()
+        self._copy_error_state_to(clone)
+        return clone
 
     def __repr__(self) -> str:
         return (

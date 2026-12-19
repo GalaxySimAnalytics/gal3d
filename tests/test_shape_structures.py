@@ -379,6 +379,63 @@ def test_cloned_objective_uses_the_clone_error_settings(from_result):
     np.testing.assert_allclose(original.calculate_error(pos), [3.0])
 
 
+@pytest.mark.parametrize("from_result", [False, True])
+def test_copy_preserves_custom_structure_and_rebinds_both_callbacks(from_result):
+    from gal3d.optimization.result import ModelResult
+
+    class WeightedStructure(Structure3D):
+        def __init__(self, weight):
+            self.weight = weight
+            super().__init__("RotateOnly", "Ellipsoid", self.loss, self.evaluate)
+
+        def loss(self, f_call):
+            return self.weight * f_call
+
+        def evaluate(self, params, **kwargs):
+            return self._error_func(self.parameters["a"]) + self.weight
+
+    original = WeightedStructure(3.0)
+    if from_result:
+        clone = ModelResult(original, OptimizeResult(cost=1), original.parameters.new())[0]
+    else:
+        clone = original.copy()
+
+    pos = np.array([[1.0, 2.0, 3.0]])
+    assert clone.calculate_error(pos) == original.calculate_error(pos) == 12.0
+    assert isinstance(clone, WeightedStructure)
+    clone.weight = 5.0
+    clone.parameters["a"] = 2.0
+    assert clone.calculate_error(pos) == 15.0
+    assert original.calculate_error(pos) == 12.0
+
+
+def test_copy_retains_subclass_state_for_independent_components():
+    class CustomCore(StructureCore):
+        pass
+
+    class CustomError(StructureError):
+        def __init__(self, weight):
+            self.weight = weight
+            super().__init__(demo_error_func, self.evaluate)
+
+        def evaluate(self):
+            return self.weight
+
+    core = CustomCore("RotateOnly", "Ellipsoid")
+    clone = core.clone_with_parameters(**{**core.parameters, "a": 2.0})
+    assert isinstance(clone, CustomCore)
+    assert clone.parameters["a"] == 2.0
+    assert core.parameters["a"] == 3.0
+
+    error = CustomError(3.0)
+    copied = error.copy()
+    assert isinstance(copied, CustomError)
+    assert copied._error_method() == 3.0
+    copied.weight = 4.0
+    assert copied._error_method() == 4.0
+    assert error._error_method() == 3.0
+
+
 def test_copy_keeps_registered_function_and_external_receivers(fake_shape_plugins):
     @StructureError.compute_method_registry("alias")
     def original_method(self):
@@ -389,8 +446,10 @@ def test_copy_keeps_registered_function_and_external_receivers(fake_shape_plugin
     clone = original.copy()
     assert clone._error_method() is clone
 
-    external = StructureError(demo_error_func, original._error_method)
-    assert external.copy()._error_method() is original
+    external = StructureError(original._error_method, original._error_method)
+    external_copy = external.copy()
+    assert external_copy._error_method() is original
+    assert external_copy._error_func() is original
     direct = StructureError(demo_error_func, original_method)
     assert direct.copy()._error_method is original_method
 

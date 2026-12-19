@@ -31,3 +31,32 @@ def test_renderer_reads_current_thread_count_and_honors_overrides(monkeypatch, d
     with pytest.raises(ValueError, match="thread count"):
         get_render_image(*args, numthreads=-1)
     assert get_render_image(*args).get_image().value.shape == (4, 4)
+
+
+def test_shape_import_is_independent_of_particle_and_field_packages():
+    import subprocess
+    import sys
+
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from gal3d.shape import Structure3D; "
+            "assert not {'gal3d.point', 'gal3d.field', 'gal3d.density'}.intersection(sys.modules)",
+        ],
+        check=True,
+    )
+
+
+def test_fibonacci_sampler_legacy_imports_and_unit_vectors():
+    import numpy as np
+
+    from gal3d.field.spherical_field import spherical_vector, util, util_cy
+    from gal3d.shape import fibonacci_sampling
+
+    for module in (spherical_vector, util, util_cy):
+        assert module.fibonacci_sampling is fibonacci_sampling
+    pos, sph = fibonacci_sampling(Num_sampling=67)
+    assert pos.shape == sph.shape == (67, 3)
+    np.testing.assert_allclose(np.linalg.norm(pos, axis=1), 1.0)
+    np.testing.assert_allclose(pos[:, 2], (2.0 * np.arange(1, 68) - 1.0) / 67 - 1.0)

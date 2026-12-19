@@ -11,8 +11,8 @@ from typing import TYPE_CHECKING, Any, Union
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
 
-from gal3d.field.spherical_field.spherical_vector import fibonacci_sampling
 from gal3d.optimization.optimizer import Optimizer, OptimizerBase
+from gal3d.util.array_operate import fibonacci_sampling
 from gal3d.util.func_signature import func_required_key
 
 from .coordinate import Coordinate, CoordinateBase

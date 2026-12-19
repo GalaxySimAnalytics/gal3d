@@ -21,6 +21,7 @@ __all__ = [
     'Hadamard',
     'Dot',
     'vector_length3d',
+    'fibonacci_sampling',
     'unit_vector3d',
     'trans_to_Spherical_coordinates',
     'trans_to_Cartesian_coordinates',
@@ -230,3 +231,33 @@ def trans_to_Cartesian_coordinates(np.ndarray[DTYPE_t, ndim=2] sphere_coor):
         pos_data[i, 2] = sphere_coor[i, 0] * cos(sphere_coor[i, 1])
     
     return pos_data
+
+
+def fibonacci_sampling(int Num_sampling=256):
+    """
+    Generate points using Fibonacci sphere sampling
+
+    Parameters:
+        Num_sampling: int, default 256,
+            the number of points
+
+    Return: [x,y,z],[r,phi,theta]
+    """
+    cdef:
+        double Golden_Ratio = (sqrt(5) + 1) / 2 - 1
+        np.ndarray[np.float64_t, ndim=2] sampling_pos = np.zeros((Num_sampling, 3), dtype=np.float64)
+        int n, i
+        double term, z
+    cdef int num_threads = get_num_threads()
+    # Parallelize the point generation
+    for n in prange(Num_sampling, nogil=True, num_threads=num_threads):
+        i = n + 1
+        z = (2.0 * i - 1.0) / Num_sampling - 1.0
+        term = 1.0 - (z ** 2)
+        sampling_pos[n, 0] = sqrt(term) * cos(2.0 * M_PI * i * Golden_Ratio)
+        sampling_pos[n, 1] = sqrt(term) * sin(2.0 * M_PI * i * Golden_Ratio)
+        sampling_pos[n, 2] = z
+
+    # Convert to spherical coordinates
+    cdef np.ndarray[np.float64_t, ndim=2] sampling_sphere_coor = trans_to_Spherical_coordinates(sampling_pos)
+    return sampling_pos, sampling_sphere_coor

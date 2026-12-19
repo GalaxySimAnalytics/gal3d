@@ -9,6 +9,20 @@ from scipy.interpolate import RegularGridInterpolator
 from gal3d.configuration import config
 from gal3d.shape.geometry import GeometryBase
 
+from . import _axes
+
+# Existing imports and pickled parameter callbacks resolve these module-level names.
+from ._axes import (
+    T as T,
+    T_err as T_err,
+    a as a,
+    b as b,
+    c as c,
+    eps_ab as eps_ab,
+    eps_ac as eps_ac,
+    eps_ac_err as eps_ac_err,
+    eps_bc as eps_bc,
+)
 from .ellipsoid_s_cy import (
     IntersectLinesEllipsoid_S,
     IntersectRaysEllipsoid_S,
@@ -31,10 +45,9 @@ class Ellipsoid_S(GeometryBase):
     for more flexible modeling of 3D geometric shapes.
     """
 
-    # Using a tuple instead of a set to maintain order and allow duplicates if needed.
-    PN = ("a", "eps_ab", "eps_bc", "sa", "sb", "sc")
-    LB = {"a": 0.1, "eps_ab": 0.001, "eps_bc": 0.001, "sa": 0.2, "sb": 0.2, "sc": 0.2}
-    UB = {"a": np.inf, "eps_ab": 0.999, "eps_bc": 0.999, "sa": 2, "sb": 2, "sc": 2}
+    PN = (*_axes.DEFAULTS, "sa", "sb", "sc")
+    LB = {**_axes.LOWER, "sa": 0.2, "sb": 0.2, "sc": 0.2}
+    UB = {**_axes.UPPER, "sa": 2, "sb": 2, "sc": 2}
 
     def __init__(self, *args, **kwargs):
         """
@@ -59,7 +72,7 @@ class Ellipsoid_S(GeometryBase):
         Parameters
             An instance of the Parameters class containing default shaped ellipsoid parameters.
         """
-        return cls.create_parameters(a=3.0, eps_ab=0.2, eps_bc=0.5, sa=1.0, sb=1.0, sc=1.0)
+        return cls.create_parameters(**_axes.DEFAULTS, sa=1.0, sb=1.0, sc=1.0)
 
     def __call__(self, pos):
         """
@@ -180,11 +193,7 @@ class Ellipsoid_S(GeometryBase):
     def estimate_parameters(cls, pos: ArrayLike) -> dict:
         pos = cls.to_3d_array(pos)
 
-        a = np.percentile(np.abs(pos[:, 0]), 95)
-        b = np.percentile(np.abs(pos[:, 1]), 95)
-        c = np.percentile(np.abs(pos[:, 2]), 95)
-
-        return {"a": a, "eps_ab": 1 - b / a, "eps_bc": 1 - c / b, "sa": 1.0, "sb": 1.0, "sc": 1.0}
+        return {**_axes.estimate(pos), "sa": 1.0, "sb": 1.0, "sc": 1.0}
 
     @staticmethod
     def quick_call(
@@ -220,8 +229,7 @@ class Ellipsoid_S(GeometryBase):
         np.ndarray
             The evaluated values of the ellipsoid function at the given positions.
         """
-        b = a * (1 - eps_ab)
-        c = b * (1 - eps_bc)
+        b, c = _axes.minor_axes(a, eps_ab, eps_bc)
         return f_shaped_ellipsoid(a, b, c, sa, sb, sc, pos)
 
     @staticmethod
@@ -258,8 +266,7 @@ class Ellipsoid_S(GeometryBase):
         np.ndarray
             The evaluated values of the area factor at the given positions.
         """
-        b = a * (1 - eps_ab)
-        c = b * (1 - eps_bc)
+        b, c = _axes.minor_axes(a, eps_ab, eps_bc)
         return area_factor(a, b, c, sa, sb, sc, pos)
 
     @staticmethod
@@ -268,8 +275,7 @@ class Ellipsoid_S(GeometryBase):
     ) -> tuple[np.ndarray, np.ndarray]:
         """Quickly evaluates the distance fraction of the geometry function with given parameters and positions, useful in error function"""
 
-        b = a * (1 - eps_ab)
-        c = b * (1 - eps_bc)
+        b, c = _axes.minor_axes(a, eps_ab, eps_bc)
         return f_ray_shaped_ellipsoid(a, b, c, sa, sb, sc, pos, config.ellipsoid_s.MaxIterationDist)
 
     @staticmethod
@@ -305,16 +311,14 @@ class Ellipsoid_S(GeometryBase):
             The computed distances between points and ray points on the ellipsoid.
         """
 
-        b = a * (1 - eps_ab)
-        c = b * (1 - eps_bc)
+        b, c = _axes.minor_axes(a, eps_ab, eps_bc)
         return IntersectRaysEllipsoid_S(float(a), b, c, sa, sb, sc, pos, config.ellipsoid_s.MaxIterationDist)[1:]
 
     @staticmethod
     def quick_line_intersect(
         a: float, eps_ab: float, eps_bc: float, sa: float, sb: float, sc: float, pos1: np.ndarray, pos2: np.ndarray
     ) -> np.ndarray:
-        b = a * (1 - eps_ab)
-        c = b * (1 - eps_bc)
+        b, c = _axes.minor_axes(a, eps_ab, eps_bc)
         return IntersectLinesEllipsoid_S(
             float(a),
             float(b),
@@ -365,9 +369,7 @@ class Ellipsoid_S(GeometryBase):
 
     @property
     def _latex_other(self) -> str:
-        b = self.parameters["b"]
-        c = self.parameters["c"]
-        return rf" b = a(1 - \epsilon_{{ab}})={b:.2f},\ c = b(1 - \epsilon_{{bc}})={c:.2f}"
+        return _axes.latex(self.parameters)
 
     @property
     def _name(self) -> str:
@@ -375,82 +377,12 @@ class Ellipsoid_S(GeometryBase):
 
     @classmethod
     def PNlatex(cls):
-        return {
-            "a": "a",
-            "eps_ab": r"\epsilon_{ab}",
-            "eps_bc": r"\epsilon_{bc}",
-            "eps_ac": r"\epsilon_{ac}",
-            "sa": r"S_a",
-            "sb": r"S_b",
-            "sc": r"S_c",
-        }
+        return {**_axes.LABELS, "sa": r"S_a", "sb": r"S_b", "sc": r"S_c"}
 
 
-@Ellipsoid_S.derived
-def eps_ab(params):
-    return 1.0 - params["b"] / params["a"]
-
-
-@Ellipsoid_S.derived
-def eps_bc(params):
-    return 1.0 - params["c"] / params["b"]
-
-
-@Ellipsoid_S.derived
-def eps_ac(params):
-    return 1.0 - params["c"] / params["a"]
-
-
-@Ellipsoid_S.derived
-def T(params):
-    return (params["a"] ** 2 - params["b"] ** 2) / (params["a"] ** 2 - params["c"] ** 2)
-
-
-@Ellipsoid_S.derived
-def b(params):
-    if "eps_ab" in params:
-        return params["a"] * (1 - params["eps_ab"])
-    else:
-        return params["c"] / (1 - params["eps_bc"])
-
-
-@Ellipsoid_S.derived
-def c(params):
-    if "eps_bc" in params:
-        return params["b"] * (1 - params["eps_bc"])
-    else:
-        return params["a"] * (1 - params["eps_ac"])
-
-
-@Ellipsoid_S.derived
-def a(params):
-    if "eps_ab" in params:
-        return params["b"] / (1 - params["eps_ab"])
-    else:
-        return params["c"] / (1 - params["eps_ac"])
-
-
-@Ellipsoid_S.derived
-def eps_ac_err(params):
-    eps_ab = params["eps_ab"]
-    eps_bc = params["eps_bc"]
-    return np.sqrt((1.0 - eps_bc) ** 2 * eps_ab.err**2 + (1.0 - eps_ab) ** 2 * eps_bc.err**2)
-
-
-@Ellipsoid_S.derived
-def T_err(params):
-    eps_ab = params["eps_ab"]
-    eps_bc = params["eps_bc"]
-    p = 1 - eps_ab
-    r = 1 - eps_bc
-    q = p * r
-    N = 1 - p * p
-    D = 1 - q * q
-
-    dT_deab = 2.0 * p / D - (2.0 * N * p * r**2) / (D**2)
-    dT_debc = -(2.0 * N * p**2 * r) / (D**2)
-
-    return np.sqrt((dT_deab**2) * (eps_ab.err**2) + (dT_debc**2) * (eps_bc.err**2))
+# Register the common formulas in the original order, keeping eps_ac_s model-specific.
+for _derive in _axes.DERIVED:
+    Ellipsoid_S.derived(_derive)
 
 
 # Constants for normalization:

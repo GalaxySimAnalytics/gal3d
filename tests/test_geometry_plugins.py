@@ -143,3 +143,29 @@ class TestEllipsoidSPlugin:
         assert ellipsoid_s_module.b({"c": 1.0, "eps_bc": 0.5}) == pytest.approx(2.0)
         assert ellipsoid_s_module.c({"a": 2.0, "eps_ac": 0.5}) == pytest.approx(1.0)
         assert ellipsoid_s_module.a({"c": 1.0, "eps_ac": 0.5}) == pytest.approx(2.0)
+
+def test_axis_contract_is_identical_but_shape_correction_is_specific():
+    ellipsoid = Ellipsoid.default_parameters()
+    shaped = Ellipsoid_S.default_parameters()
+    assert Ellipsoid.PN == ("a", "eps_ab", "eps_bc")
+    assert Ellipsoid_S.PN == (*Ellipsoid.PN, "sa", "sb", "sc")
+    assert Ellipsoid.LB is not Ellipsoid_S.LB
+    assert Ellipsoid.UB is not Ellipsoid_S.UB
+    for key in Ellipsoid.PN:
+        assert ellipsoid[key] == shaped[key]
+        assert (ellipsoid[key].lb, ellipsoid[key].ub) == (shaped[key].lb, shaped[key].ub)
+    for key in ("eps_ab", "eps_bc"):
+        ellipsoid[key].err = shaped[key].err = 0.03
+    for key in ("a", "b", "c", "eps_ac", "T", "eps_ac_err", "T_err"):
+        assert ellipsoid[key] == shaped[key]
+    points = np.random.default_rng(42).normal(size=(3, 50))
+    assert Ellipsoid_S.estimate_parameters(points) == {
+        **Ellipsoid.estimate_parameters(points), "sa": 1.0, "sb": 1.0, "sc": 1.0
+    }
+    assert ellipsoid_module.eps_ac_s is not ellipsoid_s_module.eps_ac_s
+
+    shared = ("eps_ab", "eps_bc", "eps_ac", "T", "b", "c", "a", "eps_ac_err", "T_err")
+    for plugin in (Ellipsoid, Ellipsoid_S):
+        assert tuple(plugin.derived_param_funcs()) == (*shared, "eps_ac_s")
+    for key in shared:
+        assert Ellipsoid.derived_param_funcs()[key] is Ellipsoid_S.derived_param_funcs()[key]

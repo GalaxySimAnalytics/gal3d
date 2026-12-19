@@ -153,6 +153,10 @@ class _EulerRotation(WithParameter):
         """Use the principal axes, falling back to zero for an invalid rotation."""
         try:
             _, _, axes = np.linalg.svd(pos, full_matrices=False)
+            # Singular vectors are unoriented. Choose a right-handed frame
+            # without changing the principal axes of the ellipsoid.
+            if axes.shape == (3, 3) and np.linalg.det(axes) < 0:
+                axes[-1] *= -1
             angles = cls.mat_to_angle(axes)
         except ValueError:
             return {"ang1": 0.0, "ang2": 0.0, "ang3": 0.0}

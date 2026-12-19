@@ -75,3 +75,41 @@ def test_world_center_within_bounds_even_when_rotated_component_exceeds_them():
     fitted = shape.fit(points, estimate=False)[0]
     np.testing.assert_allclose(fitted.parameters["pos"], center, atol=1e-6, rtol=0)
     np.testing.assert_allclose(fitted.f_ray_d(points), 1.0, atol=1e-6, rtol=0)
+
+
+def test_initial_angles_preserve_principal_axes_when_svd_returns_a_reflection(monkeypatch):
+    from gal3d.shape.coordinate_plugins import ShiftEuler
+
+    # Singular vector signs vary across LAPACK builds. Force a left-handed basis.
+    center = np.array([0.12, -0.07, 0.06])
+    rotation = Rotation.from_euler("zyx", [0.67, -0.39, 0.28])
+    axes = np.diag([3.0, 2.1, 1.26])
+    points = rotation.inv().apply(np.vstack([axes, -axes])) + center
+    svd = np.linalg.svd
+
+    def reflected_svd(*args, **kwargs):
+        u, values, basis = svd(*args, **kwargs)
+        if np.linalg.det(basis) > 0:
+            u[:, -1] *= -1
+            basis[-1] *= -1
+        return u, values, basis
+
+    monkeypatch.setattr(np.linalg, "svd", reflected_svd)
+    estimate = ShiftEuler(**ShiftEuler.estimate_parameters(points))
+    np.testing.assert_allclose(np.abs(estimate(points)), np.vstack([axes, axes]), atol=1e-12, rtol=0)
+    np.testing.assert_allclose(np.linalg.det(estimate["rot_matrix"]), 1.0, atol=1e-12, rtol=0)
+
+
+@pytest.mark.parametrize("seed", [37, 38])
+def test_default_fit_with_nonzero_center_and_estimated_angles(seed):
+    rng = np.random.default_rng(seed)
+    directions = rng.normal(size=(96, 3))
+    directions /= np.linalg.norm(directions, axis=1, keepdims=True)
+    angles = rng.uniform([-np.pi, -1.57, -np.pi], [np.pi, 1.57, np.pi])
+    offsets = Rotation.from_euler("zyx", angles).inv().apply(directions * [3.0, 2.1, 1.26])
+    center = np.array([0.12, -0.07, 0.06])
+    points = np.vstack([offsets, -offsets]) + center
+    model = Structure3D("ShiftEuler", "Ellipsoid", "sums_dev", "isodensity_curve_fcall")
+    fitted = model.fit(points)[0]
+    np.testing.assert_allclose(fitted.parameters["pos"], center, rtol=0, atol=1e-6)
+    np.testing.assert_allclose(fitted(points), 1.0, rtol=0, atol=1e-6)

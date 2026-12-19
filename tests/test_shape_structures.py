@@ -368,3 +368,35 @@ class TestStructure3D:
         monkeypatch.setattr(shape_module, "_azimuthal_fourier_residual", lambda *args, **kwargs: np.empty(0))
         residual = structure.calculate_error(np.array([[1.0, 0.0, 0.0]]))
         assert residual.shape == (1,)
+
+
+@pytest.mark.parametrize("from_result", [False, True])
+def test_cloned_objective_uses_the_clone_error_settings(from_result):
+    from gal3d.optimization.result import ModelResult
+
+    original = Structure3D("RotateOnly", "Ellipsoid", "sums_dev_rscale", "isodensity_curve_fcall")
+    if from_result:
+        clone = ModelResult(original, OptimizeResult(cost=1), original.parameters.new())[0]
+    else:
+        clone = original.copy()
+
+    clone.use_ln_error = True
+    pos = np.array([[6.0, 0.0, 0.0]])
+    np.testing.assert_allclose(clone.calculate_error(pos), [np.log(4.0)])
+    np.testing.assert_allclose(original.calculate_error(pos), [3.0])
+
+
+def test_copy_keeps_registered_function_and_external_receivers(fake_shape_plugins):
+    @StructureError.compute_method_registry("alias")
+    def original_method(self):
+        return self
+
+    original = StructureError(demo_error_func, "alias")
+    StructureError.compute_method_registry("alias")(lambda self: None)
+    clone = original.copy()
+    assert clone._error_method() is clone
+
+    external = StructureError(demo_error_func, original._error_method)
+    assert external.copy()._error_method() is original
+    direct = StructureError(demo_error_func, original_method)
+    assert direct.copy()._error_method is original_method

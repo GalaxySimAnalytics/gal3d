@@ -1007,6 +1007,13 @@ class StructureError:
             "error_method": list(cls._compute_error_method.keys()),
         }
 
+    def _copy_error_state_to(self, target: "StructureError") -> None:
+        """Rebind our own method, preserving external receivers and the original function."""
+        target.use_ln_error = self.use_ln_error
+        method = self._error_method
+        if isinstance(method, MethodType) and method.__self__ is self:
+            target._error_method = MethodType(method.__func__, target)
+
     def copy(self) -> "StructureError":
         """
         Create a deep copy of the StructureError instance.
@@ -1017,7 +1024,7 @@ class StructureError:
             A new StructureError instance with the same error function and method.
         """
         new_instance = StructureError(error_func=self._error_func, error_method=self._error_method)
-        new_instance.use_ln_error = self.use_ln_error
+        self._copy_error_state_to(new_instance)
         return new_instance
 
     def _latex_str_(self) -> str:
@@ -1172,7 +1179,7 @@ class Structure3D(StructureCore, StructureError):
             error_method=self._error_method,
         )
         new_instance.parameters = self.parameters.copy()
-        new_instance.use_ln_error = self.use_ln_error
+        self._copy_error_state_to(new_instance)
         return new_instance
 
     def __repr__(self):

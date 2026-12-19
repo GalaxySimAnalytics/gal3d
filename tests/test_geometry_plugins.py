@@ -169,3 +169,16 @@ def test_axis_contract_is_identical_but_shape_correction_is_specific():
         assert tuple(plugin.derived_param_funcs()) == (*shared, "eps_ac_s")
     for key in shared:
         assert Ellipsoid.derived_param_funcs()[key] is Ellipsoid_S.derived_param_funcs()[key]
+
+
+@pytest.mark.parametrize("plugin", [Ellipsoid, Ellipsoid_S])
+def test_constraints_supply_axis_values_without_adding_free_dimensions(plugin):
+    params = plugin.default_parameters()
+    params.fix_parameters(eps_ab=0.4)
+    params.add_equal_constraints(eps_bc=lambda p: 0.5 * p["eps_ab"])
+    assert "eps_ab" not in params
+    assert "eps_bc" not in params
+    assert params["b"] == pytest.approx(1.8)
+    assert params["c"] == pytest.approx(1.44)
+    assert params["eps_ac"] == pytest.approx(0.52)
+    assert params["T"] == pytest.approx((9 - 1.8**2) / (9 - 1.44**2))

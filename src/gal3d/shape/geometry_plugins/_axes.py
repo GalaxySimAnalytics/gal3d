@@ -4,7 +4,7 @@ from types import MappingProxyType
 
 import numpy as np
 
-from gal3d.optimization.parameter import Parameters
+from gal3d.optimization.parameter import ConstrainedParameterDict, Parameters
 
 LOWER = {"a": 0.1, "eps_ab": 0.001, "eps_bc": 0.001}
 UPPER = {"a": np.inf, "eps_ab": 0.999, "eps_bc": 0.999}
@@ -47,22 +47,27 @@ def T(params):
     return (params["a"] ** 2 - params["b"] ** 2) / (params["a"] ** 2 - params["c"] ** 2)
 
 
+def _specified(params: dict, name: str) -> bool:
+    # Includes equality rules. Derived keys can depend on the axis being computed.
+    return name in params or (isinstance(params, ConstrainedParameterDict) and name in params.constraint_keys())
+
+
 def b(params):
-    if "eps_ab" in params:
+    if _specified(params, "eps_ab"):
         return params["a"] * (1 - params["eps_ab"])
     else:
         return params["c"] / (1 - params["eps_bc"])
 
 
 def c(params):
-    if "eps_bc" in params:
+    if _specified(params, "eps_bc"):
         return params["b"] * (1 - params["eps_bc"])
     else:
         return params["a"] * (1 - params["eps_ac"])
 
 
 def a(params):
-    if "eps_ab" in params:
+    if _specified(params, "eps_ab"):
         return params["b"] / (1 - params["eps_ab"])
     else:
         return params["c"] / (1 - params["eps_ac"])

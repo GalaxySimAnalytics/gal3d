@@ -36,7 +36,7 @@ import json
 import os
 import warnings
 from collections.abc import Callable
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 from enum import IntEnum
 from pprint import pformat
 from typing import TYPE_CHECKING, Any, ClassVar, Literal, Optional
@@ -44,17 +44,13 @@ from typing import TYPE_CHECKING, Any, ClassVar, Literal, Optional
 if TYPE_CHECKING:
     from logging import Logger
 
-cpu_count: int
 try:
     import psutil
-
-    cpu_count = psutil.cpu_count(logical=False)
 except ImportError:
-    os_cpu = os.cpu_count()
-    if os_cpu is not None:
-        cpu_count = os_cpu
-    else:
-        cpu_count = 1
+    cpu_count = os.cpu_count() or 1
+else:
+    cpu_count = psutil.cpu_count(logical=False) or os.cpu_count() or 1
+
 
 DEFAULT_PLUGIN_MODULES = {
     "gal3d.point.density_estimator",
@@ -128,6 +124,12 @@ class BaseConfig:
     def validate(self) -> None:
         """Validate configuration values. To be implemented by subclasses."""
 
+    def _restore_default(self, name: str) -> None:
+        """Use the declared scalar default when validation can recover."""
+        value = self.__dataclass_fields__[name].default
+        setattr(self, name, value)
+        warnings.warn(f"Invalid {name} corrected to {value}", stacklevel=3)
+
 
 @dataclass(slots=True)
 class GeneralConfig(BaseConfig):
@@ -154,15 +156,13 @@ class GeneralConfig(BaseConfig):
     def validate(self) -> None:
         """Validate and correct configuration values."""
         if self.min_batchsize <= 0:
-            self.min_batchsize = 200000
-            warnings.warn(f"Invalid min_batchsize corrected to {self.min_batchsize}", stacklevel=2)
+            self._restore_default("min_batchsize")
 
         if self.number_of_threads <= 0:
             self.number_of_threads = cpu_count
 
         if self.max_instances <= 0:
-            self.max_instances = 20
-            warnings.warn(f"Invalid max_instances corrected to {self.max_instances}", stacklevel=2)
+            self._restore_default("max_instances")
 
         if not self.use_cython:
             self.use_cython = True
@@ -216,7 +216,7 @@ class GeneralConfig(BaseConfig):
 
         Examples
         --------
-        >>> from gal3d.config import config
+        >>> from gal3d.configuration import config
         >>> optimal_threads = config.general.optimize_thread_count()
         >>> config.general.number_of_threads = optimal_threads
         """
@@ -302,14 +302,13 @@ class DensitySPHConfig(BaseConfig):
     def validate(self) -> None:
         """Validate and correct configuration values."""
         if self.k_neighbors <= 0:
-            self.k_neighbors = 32
-            warnings.warn(f"Invalid k_neighbors corrected to {self.k_neighbors}", stacklevel=2)
+            self._restore_default("k_neighbors")
 
-        if self.leafsize is None:
+        if self.leafsize is None or self.leafsize <= 0:
+            invalid = self.leafsize is not None
             self.leafsize = max(int(self.k_neighbors / 2), 10)
-        elif self.leafsize <= 0:
-            self.leafsize = max(int(self.k_neighbors / 2), 10)
-            warnings.warn(f"Invalid leafsize corrected to {self.leafsize}", stacklevel=2)
+            if invalid:
+                warnings.warn(f"Invalid leafsize corrected to {self.leafsize}", stacklevel=2)
         if self.workers is None or self.workers <= 0:
             self.workers = cpu_count
 
@@ -370,12 +369,10 @@ class SPHRenderConfig(BaseConfig):
     def validate(self) -> None:
         """Validate and correct configuration values."""
         if self.resolution <= 0:
-            self.resolution = 500
-            warnings.warn(f"Invalid resolution corrected to {self.resolution}", stacklevel=2)
+            self._restore_default("resolution")
 
         if self.subsample <= 0:
-            self.subsample = 1
-            warnings.warn(f"Invalid subsample corrected to {self.subsample}", stacklevel=2)
+            self._restore_default("subsample")
 
 
 @dataclass
@@ -411,16 +408,13 @@ class EllipsoidConfig(BaseConfig):
         """Validate and correct configuration values."""
 
         if self.MaxIterationDist <= 0:
-            self.MaxIterationDist = 100
-            warnings.warn(f"Invalid MaxIterationDist corrected to {self.MaxIterationDist}", stacklevel=2)
+            self._restore_default("MaxIterationDist")
 
         if self.MaxIterationLine <= 0:
-            self.MaxIterationLine = 100
-            warnings.warn(f"Invalid MaxIterationLine corrected to {self.MaxIterationLine}", stacklevel=2)
+            self._restore_default("MaxIterationLine")
 
         if self.EpsTableN <= 1:
-            self.EpsTableN = 81
-            warnings.warn(f"Invalid EpsTableN corrected to {self.EpsTableN}", stacklevel=2)
+            self._restore_default("EpsTableN")
 
 
 def default_module():
@@ -449,7 +443,7 @@ class PluginManagerConfig(BaseConfig):
 
     def to_dict(self) -> dict[str, Any]:
         """Convert plugin manager config to dictionary."""
-        return {"modules": list(self.modules)}
+        return {"modules": sorted(self.modules)}
 
     def add_module(self, module_path: str) -> None:
         """
@@ -471,8 +465,7 @@ class PluginManagerConfig(BaseConfig):
         module_path : str
             Path to the module to remove.
         """
-        if module_path in self.modules:
-            self.modules.remove(module_path)
+        self.modules.discard(module_path)
 
 
 @dataclass
@@ -496,16 +489,19 @@ class Config:
         Ellipsoid_S settings section.
     plugin_modules : PluginManagerConfig
         Plugin manager discovery settings.
-    # Add more sections as needed, e.g. database, simulation, etc.
     """
 
-    general: GeneralConfig = field(default_factory=GeneralConfig)
-    logger: LoggerConfig = field(default_factory=LoggerConfig)
-    densitysph: DensitySPHConfig = field(default_factory=DensitySPHConfig)
-    los_integrator: LOSIntegratorConfig = field(default_factory=LOSIntegratorConfig)
-    sph_render: SPHRenderConfig = field(default_factory=SPHRenderConfig)
-    ellipsoid_s: EllipsoidConfig = field(default_factory=EllipsoidConfig)
-    plugin_modules: PluginManagerConfig = field(default_factory=PluginManagerConfig)
+    general: GeneralConfig = field(default_factory=GeneralConfig, metadata={"title": "General"})
+    logger: LoggerConfig = field(default_factory=LoggerConfig, metadata={"title": "Logger"})
+    densitysph: DensitySPHConfig = field(default_factory=DensitySPHConfig, metadata={"title": "DensitySPH"})
+    los_integrator: LOSIntegratorConfig = field(
+        default_factory=LOSIntegratorConfig, metadata={"title": "LOSIntegrator"}
+    )
+    sph_render: SPHRenderConfig = field(default_factory=SPHRenderConfig, metadata={"title": "SPHRender"})
+    ellipsoid_s: EllipsoidConfig = field(default_factory=EllipsoidConfig, metadata={"title": "Ellipsoid_S"})
+    plugin_modules: PluginManagerConfig = field(
+        default_factory=PluginManagerConfig, metadata={"title": "Plugin Modules"}
+    )
 
     def __post_init__(self):
         """Validate all configuration sections."""
@@ -513,40 +509,25 @@ class Config:
 
     def validate(self):
         """Validate all configuration sections."""
-        self.general.validate()
-        self.logger.validate()
-        self.densitysph.validate()
-        self.los_integrator.validate()
-        self.sph_render.validate()
-        self.ellipsoid_s.validate()
+        for section in fields(self):
+            getattr(self, section.name).validate()
 
     def __repr__(self) -> str:
-        """Pretty representation of the entire configuration."""
-        sections = [
-            f"[General]\n{self.general}",
-            f"[Logger]\n{self.logger}",
-            f"[DensitySPH]\n{self.densitysph}",
-            f"[LOSIntegrator]\n{self.los_integrator}",
-            f"[SPHRender]\n{self.sph_render}",
-            f"[Ellipsoid_S]\n{self.ellipsoid_s}",
-            f"[Plugin Modules]\n{pformat(self.plugin_modules)}",
-        ]
+        sections = []
+        for section in fields(self):
+            value = getattr(self, section.name)
+            text = pformat(value) if isinstance(value, PluginManagerConfig) else str(value)
+            sections.append(f"[{section.metadata['title']}]\n{text}")
         return "\n\n".join(sections)
 
     def to_dict(self) -> dict[str, Any]:
-        """Convert configuration to dictionary."""
-        config_dict = {
-            "general": asdict(self.general),
-            "logger": asdict(self.logger),
-            "densitysph": asdict(self.densitysph),
-            "los_integrator": asdict(self.los_integrator),
-            "sph_render": asdict(self.sph_render),
-            "ellipsoid_s": {
-                k: (v.value if isinstance(v, IterationMethod) else v) for k, v in asdict(self.ellipsoid_s).items()
-            },
-            "plugin_modules": list(self.plugin_modules.modules),
-        }
-        return config_dict
+        """Serialize declared sections, preserving the v1 flat plugin list and integer enums."""
+        data = asdict(self)
+        data["plugin_modules"] = self.plugin_modules.to_dict()["modules"]
+        for name, value in data["ellipsoid_s"].items():
+            if isinstance(value, IterationMethod):
+                data["ellipsoid_s"][name] = value.value
+        return data
 
     def update(self, config_dict: dict[str, Any]) -> None:
         """
@@ -559,8 +540,9 @@ class Config:
             The keys should match section names, and values should be
             dictionaries with parameter names and values.
         """
+        sections = {section.name for section in fields(self)}
         for section_name, section_value in config_dict.items():
-            if not hasattr(self, section_name):
+            if section_name not in sections:
                 warnings.warn(f"Unknown configuration section: {section_name}", stacklevel=2)
                 continue
 
@@ -584,8 +566,9 @@ class Config:
                 warnings.warn(f"Section {section_name} value must be a dictionary", stacklevel=2)
                 continue
 
+            parameters = {item.name for item in fields(section)}
             for param_name, param_value in section_value.items():
-                if not hasattr(section, param_name):
+                if param_name not in parameters:
                     warnings.warn(f"Unknown parameter {param_name} in section {section_name}", stacklevel=2)
                     continue
 
@@ -645,8 +628,8 @@ class Config:
         """Reset all configuration to default values."""
         # Create a new instance with defaults and copy its attributes
         default_config = Config()
-        for attr in self.__dataclass_fields__:
-            setattr(self, attr, getattr(default_config, attr))
+        for section in fields(self):
+            setattr(self, section.name, getattr(default_config, section.name))
         self.validate()
         return self
 

@@ -178,3 +178,29 @@ class TestConfig:
         loaded = Config()
         loaded.load(str(path))
         assert loaded.general.number_of_threads == 4
+
+
+def test_all_declared_sections_round_trip_and_reset():
+    from dataclasses import fields
+
+    cfg = Config()
+    data = cfg.to_dict()
+    assert list(data) == [field.name for field in fields(Config)]
+    assert type(data["ellipsoid_s"]["DistIteration"]) is int
+    assert isinstance(data["plugin_modules"], list)
+    cfg.update({"ellipsoid_s": {"LineIteration": 3}, "plugin_modules": {"modules": ["demo"]}})
+    other = Config()
+    other.update(cfg.to_dict())
+    assert other == cfg
+    assert other.ellipsoid_s.LineIteration is IterationMethod.HOUSEHOLDER
+    assert other.reset() == Config()
+    assert cfg.plugin_modules.modules == {"demo"}
+
+
+def test_update_only_accepts_schema_fields():
+    cfg = Config()
+    with pytest.warns(UserWarning, match="Unknown parameter validate"):
+        cfg.update({"general": {"validate": False}})
+    with pytest.warns(UserWarning, match="Unknown configuration section: reset"):
+        cfg.update({"reset": {}})
+    assert cfg.reset() == Config()

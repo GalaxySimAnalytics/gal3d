@@ -623,7 +623,7 @@ class ModelResult(Models):
         if not rules:
             return
         for row in rows:
-            values = row.structure_parameters
+            values = getattr(row, "structure_parameters", row)
             selected = self.structure.clone_with_parameters(**values)
             for name in rules:
                 if not np.isclose(selected.parameters[name], values[name], atol=1e-14, rtol=1e-12):

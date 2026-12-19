@@ -154,3 +154,14 @@ def test_strict_legacy_reader_without_convention_key(legacy, monkeypatch):
         unmarked = HDF5ModelIO.load(str(legacy), group_path="fit")
     assert unmarked.shift_euler_convention is None
     np.testing.assert_array_equal(unmarked["pos"], _model()["pos"])
+
+
+def test_matching_world_centers_can_be_joined_from_plain_optimizer_rows():
+    from gal3d.optimization.parameter import ParameterDict
+
+    shape = _model().structure
+    other = shape.copy()
+    shape.parameters.fix_parameters(x=0.0)
+    constrained = ModelResult(shape, OptimizeResult(cost=1.0), shape.parameters.new())
+    plain = ModelResult(other, OptimizeResult(cost=1.0), ParameterDict(other.parameters))
+    assert (constrained + plain)[1].parameters["x"] == 0.0

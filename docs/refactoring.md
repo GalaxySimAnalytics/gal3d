@@ -69,3 +69,11 @@ Local verification used the same Windows x64 and CPython 3.12.16 environment as 
 The production package changed by 1,179 added and 1,706 removed lines across 56 files relative to ef60da8. Test and documentation changes are counted separately. Timings describe individual local runs and depend on machine load.
 
 The reviewed migrations are complete. Remaining scientific choices and compatibility policies are listed above. New work should start from the owning module and focused tests in the [architecture map](architecture.md).
+
+## PR review and cross-platform validation
+
+The full matrix now runs pytest on all 20 supported combinations across Ubuntu and Windows. The first run identified Python 3.10 eviction through an order-changing lookup and a Linux equator residual of 1.91e-17. Eviction now deletes the oldest key directly. The sampling test uses an absolute limit of two double-precision machine epsilons with zero relative tolerance. The sampling algorithm is unchanged.
+
+Independent review exercised 2,304 shell configurations and 48 iteration cases against the original workflows. The review fixes cover overlapping summaries, subclass callback binding, missing or scalar costs, the unrotated histogram, finite smoothing lengths and the public ImageData type export. The LOS test now selects the intended integration path.
+
+Legacy HDF5 optimizer groups with numeric suffixes follow integer order. Stored parameter snapshots include each constrained value with equal bounds. Files contain data only. To reuse callable constraints for fitting, supply the original structure when loading. Its rules can also recover columns omitted by older writers. Missing historical values cannot be inferred without these rules. Conflicting info names are checked before an overwrite.

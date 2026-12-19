@@ -170,3 +170,47 @@ def test_rotation_class_sequence_controls_matrix_conversion(plugin, monkeypatch)
     angles = [0.2, -0.1, 0.3]
     matrix = EulerAngles.from_euler("xyz", angles).as_matrix()
     np.testing.assert_allclose(plugin.mat_to_angle(matrix), angles)
+
+
+@pytest.mark.parametrize("plugin", [ShiftEuler, EulerShift])
+@pytest.mark.parametrize("scale", [1.0, 1e-8])
+def test_translation_frame_and_cross_inverse(plugin, scale):
+    # A quarter turn maps the world x-axis to the local y-axis.
+    center = scale * np.array([0.1, 0.0, 0.0])
+    values = (*center, np.pi / 2, 0.0, 0.0)
+    coord = plugin(*values)
+    points = np.array([center, [2.0, 1.0, 0.5]])
+    rotated = points[:, [1, 0, 2]] * [-1, 1, 1]
+    expected = rotated - ([0.0, center[0], 0.0] if plugin is ShiftEuler else center)
+    normal = coord(points)
+    quick = plugin.quick_call(*values, points)
+    for actual in (normal, quick):
+        np.testing.assert_allclose(actual, expected, atol=1e-14, rtol=0)
+    np.testing.assert_allclose(coord.inverse(quick), points, atol=1e-14, rtol=0)
+    np.testing.assert_allclose(plugin.quick_inverse(*values, normal), points, atol=1e-14, rtol=0)
+
+
+@pytest.mark.parametrize("plugin", [RotateOnly, EulerShift, ShiftEuler])
+def test_sequence_and_mutated_angles_govern_all_rotation_views(plugin):
+    angles = [0.3, -0.2, 0.5]
+    shift = [] if plugin is RotateOnly else [0.0, 0.0, 0.0]
+    coord = plugin(*shift, *angles, seq="xyz")
+    for alpha in (0.3, 0.8):
+        coord.parameters["ang1"] = angles[0] = alpha
+        expected = EulerAngles.from_euler("xyz", angles).as_matrix()
+        np.testing.assert_allclose(coord.parameters["rot_matrix"], expected, atol=1e-14)
+        np.testing.assert_allclose(coord(np.eye(3)), expected.T, atol=1e-14)
+        np.testing.assert_allclose(coord.inverse(expected.T), np.eye(3), atol=1e-14)
+        np.testing.assert_allclose(
+            plugin.quick_inverse(*shift, *angles, expected.T.copy(), seq="xyz"), np.eye(3), atol=1e-14
+        )
+        for i, axis in [(0, "x"), (2, "z")]:
+            assert coord.parameters[f"{axis}_axis_angle"] == pytest.approx(np.arccos(abs(expected[i, i])))
+
+
+def test_shift_euler_subtracts_large_world_center_before_rotating():
+    center = np.array([1e12, -2e12, 3e12])
+    values = (*center, 0.41, -0.32, 0.27)
+    offset = np.array([[0.125, 0.25, -0.5]])
+    local = ShiftEuler.quick_call(*values, center + offset)
+    np.testing.assert_allclose(local, RotateOnly(*values[3:])(offset), rtol=0, atol=1e-14)

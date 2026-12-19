@@ -32,6 +32,11 @@ logger = logging.getLogger("gal3d.optimization.result")
 _Row = TypeVar("_Row")
 _DISPLAY_EDGE = 5
 
+_DEFAULT_IO_HANDLER = "HDF5ModelIO"
+# Shared with ModelIOBase so direct plugin calls persist the same fields.
+_DEFAULT_INFO_KEYS = ("parameter",)
+_DEFAULT_RESULT_KEYS = ("cost", "success", "n_fun_evals", "n_iterations")
+
 
 def _select_rows(rows: list[_Row], selector: slice | np.ndarray) -> list[_Row]:
     """Apply the same validated selector to parameter rows and optimizer rows."""
@@ -749,9 +754,9 @@ class ModelResult(Models):
     def save_to_file(
         self,
         filename: str,
-        handler: str = "HDF5ModelIO",
-        info_keys: tuple[str, ...] = ("parameter",),
-        result_keys: tuple[str, ...] = ("cost", "success", "n_fun_evals", "n_iterations"),
+        handler: str = _DEFAULT_IO_HANDLER,
+        info_keys: tuple[str, ...] = _DEFAULT_INFO_KEYS,
+        result_keys: tuple[str, ...] = _DEFAULT_RESULT_KEYS,
         metadata: dict[str, Any] | None = None,
         overwrite: bool = False,
         **kwargs: Any,
@@ -794,7 +799,7 @@ class ModelResult(Models):
     def load_from_file(
         cls,
         filename: str,
-        handler: str = "HDF5ModelIO",
+        handler: str = _DEFAULT_IO_HANDLER,
         structure: Structure3D | StructureCore | None = None,
         **kwargs: Any,
     ) -> "ModelResult":

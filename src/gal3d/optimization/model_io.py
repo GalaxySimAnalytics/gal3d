@@ -13,7 +13,7 @@ from gal3d.plugin import PluginBase, PluginManager
 
 from .optimizer import OptimizeResult
 from .parameter import Parameters
-from .result import ModelResult
+from .result import _DEFAULT_INFO_KEYS, _DEFAULT_RESULT_KEYS, ModelResult
 
 if TYPE_CHECKING:
     from gal3d.shape import Structure3D, StructureCore
@@ -90,8 +90,8 @@ class ModelIOBase(PluginBase):
         cls,
         model: ModelResult,
         filename: str,
-        info_keys: tuple[str, ...] = ("parameter",),
-        result_keys: tuple[str, ...] = ("cost", "success", "n_fun_evals", "n_iterations"),
+        info_keys: tuple[str, ...] = _DEFAULT_INFO_KEYS,
+        result_keys: tuple[str, ...] = _DEFAULT_RESULT_KEYS,
         metadata: dict[str, Any] | None = None,
         overwrite: bool = False,
         **kwargs: Any,
@@ -371,7 +371,7 @@ class ModelIOBase(PluginBase):
 
     @classmethod
     def _extract_parameters_from_model(
-        cls, model: ModelResult, info_keys: tuple[str, ...] = ("parameter",)
+        cls, model: ModelResult, info_keys: tuple[str, ...] = _DEFAULT_INFO_KEYS
     ) -> dict[str, Any]:
         """
         Extract parameters from the model.
@@ -411,7 +411,7 @@ class ModelIOBase(PluginBase):
 
     @classmethod
     def _extract_opt_from_model(
-        cls, model: ModelResult, result_keys: tuple[str, ...] = ("cost", "success", "n_fun_evals", "n_iterations")
+        cls, model: ModelResult, result_keys: tuple[str, ...] = _DEFAULT_RESULT_KEYS
     ) -> dict[str, Any]:
         """
         Extract optimization results from the model.
@@ -451,8 +451,8 @@ class ModelIOBase(PluginBase):
     def extract_data_from_model(
         cls,
         model: ModelResult,
-        info_keys: tuple[str, ...] = ("parameter",),
-        result_keys: tuple[str, ...] = ("cost", "success", "n_fun_evals", "n_iterations"),
+        info_keys: tuple[str, ...] = _DEFAULT_INFO_KEYS,
+        result_keys: tuple[str, ...] = _DEFAULT_RESULT_KEYS,
     ) -> dict[Literal["meta", "parameters", "opt_info"], dict[str, Any] | MetaDataDict]:
         """
         Extract all relevant data from a ModelResult for saving or management.

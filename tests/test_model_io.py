@@ -1,5 +1,6 @@
 """Storage contracts independent of the numerical fitting workflow."""
 
+from inspect import signature
 from unittest.mock import patch
 
 import h5py
@@ -20,6 +21,38 @@ def _row(structure, radius):
     params.add_info(parameter=radius * 100)
     opt = OptimizeResult(cost=1 / radius, success=radius > 1, n_fun_evals=5, n_iterations=4)
     return ModelResult(structure, opt, params)
+
+
+def test_persistence_defaults_match_the_v1_contract():
+    for method in (ModelResult.save_to_file, ModelResult.load_from_file):
+        assert signature(method).parameters["handler"].default == "HDF5ModelIO"
+    for method in (ModelResult.save_to_file, HDF5ModelIO.save, ModelIOBase.extract_data_from_model):
+        params = signature(method).parameters
+        assert params["info_keys"].default == ("parameter",)
+        assert params["result_keys"].default == ("cost", "success", "n_fun_evals", "n_iterations")
+
+
+def test_extraction_keeps_info_and_sparse_optimizer_fields_distinct():
+    structure = StructureCore("RotateOnly", "Ellipsoid")
+    first = structure.parameters.new(a=1)
+    second = structure.parameters.new(a=2)
+    # The derived minor axis and extra information can share a key.
+    first.add_info(b=7, partial=9)
+    second.add_info(b=8)
+    model = ModelResult(structure, OptimizeResult(cost=12), first) + ModelResult(
+        structure, OptimizeResult(cost=13, status=0), second
+    )
+    data = ModelIOBase.extract_data_from_model(
+        model, info_keys=("b", "partial"), result_keys=("status", "cost", "missing")
+    )
+    assert data["parameters"]["info_names"] == ["b"]
+    assert data["parameters"]["b"] == [7, 8]
+    assert data["opt_info"] == {
+        "result_names": ["status", "cost"],
+        "result_count": 2,
+        "cost": [12, 13],
+        "status": [None, 0],
+    }
 
 
 @pytest.mark.parametrize("with_error", [False, True])

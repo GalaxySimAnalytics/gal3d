@@ -115,7 +115,14 @@ def test_selective_read_and_explicit_structure_do_not_require_metadata(tmp_path)
         HDF5ModelIO.load(path, group_path="absent")
 
 
-def test_legacy_rows_and_generic_plugin_loader(tmp_path, monkeypatch):
+@pytest.mark.parametrize(
+    "row_names",
+    [
+        [f"result_{i}" for i in range(12)],  # The legacy writer used unpadded integer indices.
+        ["result_10", "result_2", "result_other"],  # Custom layouts retain lexical order.
+    ],
+)
+def test_legacy_rows_and_generic_plugin_loader(tmp_path, monkeypatch, row_names):
     # Exercise the default ModelIOBase.load protocol with the three independent reads.
     monkeypatch.setattr(ModelIO, "_plugins", ModelIO._plugins.copy())
 
@@ -124,6 +131,7 @@ def test_legacy_rows_and_generic_plugin_loader(tmp_path, monkeypatch):
         _load_parameters_from_file = HDF5ModelIO._load_parameters_from_file
         _load_opt_from_file = HDF5ModelIO._load_opt_from_file
 
+    radii = np.arange(1, len(row_names) + 1)
     path = str(tmp_path / "legacy.h5")
     with h5py.File(path, "w") as file:
         group = file.create_group("fit")
@@ -132,17 +140,17 @@ def test_legacy_rows_and_generic_plugin_loader(tmp_path, monkeypatch):
         meta.attrs.update(coordinate_name="RotateOnly", geometry_name="Ellipsoid", error_func_name="sums_dev")
         params = group.create_group("parameters")
         params.attrs.update(param_names=["a", "eps_ab"], info_names=[])
-        for name, values in {"a": [2, 3], "eps_ab": [0.25, 0.5]}.items():
+        for name, values in {"a": radii, "eps_ab": np.full(len(radii), 0.25)}.items():
             params[name] = values
-            params[f"{name}_lb"] = [0, 0]
-            params[f"{name}_ub"] = [10, 10]
-            params[f"{name}_err"] = [0, 0]
+            params[f"{name}_lb"] = np.zeros(len(radii))
+            params[f"{name}_ub"] = np.full(len(radii), 20)
+            params[f"{name}_err"] = np.zeros(len(radii))
         opts = group.create_group("opt_info")
-        opts.create_group("result_0").attrs["cost"] = 1.5
-        opts.create_group("result_1").attrs["cost"] = 0.5
+        for row_name, radius in zip(row_names, radii, strict=True):
+            opts.create_group(row_name).attrs["cost"] = radius * 10.0
 
     for handler in ("SeparateReads", "HDF5ModelIO"):
         model = ModelResult.load_from_file(path, handler=handler, group_path="fit")
         assert type(model.structure) is StructureCore
-        np.testing.assert_array_equal(model["b"], [1.5, 1.5])
-        np.testing.assert_array_equal(model.cost, [1.5, 0.5])
+        np.testing.assert_array_equal(model["b"], radii * 0.75)
+        np.testing.assert_array_equal(model.cost, model["a"] * 10)

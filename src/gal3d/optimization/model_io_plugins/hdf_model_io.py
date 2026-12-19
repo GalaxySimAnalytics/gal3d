@@ -7,6 +7,7 @@ import ast
 import json
 import logging
 import os
+import re
 from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any, Literal
@@ -472,8 +473,16 @@ class HDF5ModelIO(ModelIOBase):
                 results.append(OptimizeResult(**row))
             return results
 
+        # The legacy writer used result_0, result_1, ... without zero padding.
+        # Match the parameter rows by integer index only for that naming scheme.
+        row_names = list(opt_group)
+        if all(re.fullmatch(r"result_[0-9]+", name) for name in row_names):
+            row_names.sort(key=lambda name: int(name.removeprefix("result_")))
+        else:
+            row_names.sort()
+
         opt_results: list[OptimizeResult] = []
-        for opt_result_name in sorted(opt_group.keys()):
+        for opt_result_name in row_names:
             opt_data = opt_group[opt_result_name]
             result_dict: dict[str, Any] = {}
             for key in list(opt_data.attrs.keys()) + list(opt_data.keys()):

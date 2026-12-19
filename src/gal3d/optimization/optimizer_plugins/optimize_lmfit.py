@@ -49,11 +49,6 @@ def process_lmfit_result(start_fun: float, res: MinimizerResult, params: Paramet
 
 
 class OptimizerLMFit(OptimizerBase):
-    def __init__(self, algorithm: str, algo_options: dict | None = None):
-        if algo_options is None:
-            algo_options = {}
-        super().__init__(algorithm, algo_options)
-
     def fitting(
         self,
         fun: Callable,
@@ -64,12 +59,11 @@ class OptimizerLMFit(OptimizerBase):
         param_names: list[str] | None = None,
         **kwargs: Any,
     ) -> OptimizeResult:
-        func_args = func_args or ()
-        func_kwargs = func_kwargs or {}
+        objective = self.bind_objective(fun, func_args, func_kwargs)
 
         def fn(params):
             x = list(params.valuesdict().values())
-            return fun(x, *func_args, **func_kwargs)
+            return objective(x)
 
         x0_seq = np.asarray(x0, dtype=float).tolist()
         params = self.create_params(x0_seq, param_names=param_names, param_lbs=bounds.lb, param_ubs=bounds.ub)

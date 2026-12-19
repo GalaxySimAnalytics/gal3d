@@ -39,9 +39,7 @@ class ImageData:
     yrange: tuple[float, float]
 
     @classmethod
-    def from_grid(
-        cls, value: np.ndarray, x_range: tuple[float, float], y_range: tuple[float, float]
-    ) -> "ImageData":
+    def from_grid(cls, value: np.ndarray, x_range: tuple[float, float], y_range: tuple[float, float]) -> "ImageData":
         """Attach pixel centers to a regular grid stored in (y, x) order."""
         ny, nx = value.shape
         return cls(value, pixel_centers(x_range, nx), pixel_centers(y_range, ny), x_range, y_range)

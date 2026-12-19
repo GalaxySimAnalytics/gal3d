@@ -184,7 +184,7 @@ def render_2d(
     mass : (N,) array
         Particle masses.
     hsm : (N,) array
-        Particle smoothing lengths.
+        Particle smoothing lengths, finite at the configured rendering precision.
     which_pos : sequence of 2 ints, default (0, 1)
         Indices of pos to use for x and y axes (e.g., (0, 2) for xz).
     rotation_matrix : (3, 3) array, optional
@@ -207,6 +207,12 @@ def render_2d(
         nbins = config.sph_render.resolution
     if subsample is None:
         subsample = config.sph_render.subsample
+
+    # The native renderer converts smoothing bounds to integer pixel indices.
+    with np.errstate(over="ignore"):
+        hsm = np.asarray(hsm, dtype=np.float64 if config.sph_render.render_double else np.float32)
+    if not np.isfinite(hsm).all():
+        raise ValueError("SPH rendering requires finite smoothing lengths. Check neighbor count and distance cutoff.")
 
     render = get_render_image(
         x_range[0], x_range[1], y_range[0], y_range[1], nbins, nbins, get_kernel(), subsample, subsample

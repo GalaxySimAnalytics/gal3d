@@ -8,7 +8,7 @@ import pytest
 
 from gal3d import config
 from gal3d.density import DensitySource
-from gal3d.visualization.hist2d import hist_2d
+from gal3d.visualization.hist2d import hist_2d, render_2d
 from gal3d.visualization.model_projector import ImageData
 from gal3d.visualization.render_wrapper import get_kernel, get_render_image
 from gal3d.visualization.show import ImageData as DisplayImage
@@ -41,6 +41,18 @@ def test_rectangular_native_image_and_histogram(double, monkeypatch):
     np.testing.assert_array_equal(image.xs, reference.xs)
     np.testing.assert_array_equal(image.ys, reference.ys)
     assert image.pixel_area == reference.pixel_area == 3
+
+
+@pytest.mark.parametrize(("double", "hsm"), [(True, np.nan), (False, 1e40)])
+def test_render_requires_finite_lengths_in_output_precision(monkeypatch, double, hsm):
+    monkeypatch.setattr(config.sph_render, "render_double", double)
+
+    def unexpected_renderer(*args):
+        pytest.fail("Invalid smoothing lengths reached the native renderer")
+
+    monkeypatch.setattr("gal3d.visualization.hist2d.get_render_image", unexpected_renderer)
+    with pytest.raises(ValueError, match="finite smoothing lengths"):
+        render_2d(np.zeros((1, 3)), np.ones(1), np.array([hsm]))
 
 
 def test_numerical_projection_imports_without_plotting():

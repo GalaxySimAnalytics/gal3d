@@ -1,5 +1,7 @@
 """Unit tests for the Particles class in gal3d.point."""
 
+from unittest.mock import patch
+
 import numpy as np
 import pytest
 
@@ -114,8 +116,29 @@ def test_particles_render_sph(small_particles, out_dir):
     assert out.exists()
 
 
+def test_particles_render_sph_missing_neighbors():
+    particles = Particles(np.zeros((2, 3)), np.ones(2), recenter=False, estimator_kwargs={"k_nearest": 3})
+    assert np.isinf(particles.hsm).all()
+    # Keep missing distances away from the renderer's C++ pixel index calculations.
+    with patch("gal3d.visualization.hist2d.get_render_image") as renderer:
+        with pytest.raises(ValueError, match="finite smoothing lengths"):
+            particles.project_2d((-1, 1), (-1, 1), resolution=4)
+        renderer.assert_not_called()
+
+
+def test_particles_render_histogram_without_rotation():
+    pos = np.array([[0.5, 1.5, 0.0], [1.5, 0.5, 0.0]])
+    particles = Particles(pos, np.array([2.0, 3.0]), recenter=False)
+    image = particles.project_2d((0, 2), (0, 2), resolution=2, render_by=None)
+    np.testing.assert_array_equal(image.value, [[0.0, 3.0], [2.0, 0.0]])
+
+
 def test_particles_render_los(small_particles, out_dir):
-    rendered = small_particles.project_2d([-40, 40], [-40, 40], 300, method="los")
+    with patch("gal3d.visualization.hist2d.render_2d", side_effect=AssertionError("Unexpected SPH rendering")):
+        rendered = small_particles.project_2d((-40, 40), (-40, 40), 8, render_by="los")
+    assert rendered.value.shape == (8, 8)
+    assert np.isfinite(rendered.value).all()
+    assert rendered.total_quantity > 0
 
     import matplotlib.pyplot as plt
 

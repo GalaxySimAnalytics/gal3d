@@ -959,6 +959,16 @@ class StructureError:
         )
         self._error_method_name = self._error_method.__name__
 
+    @property
+    def error_func_name(self) -> str:
+        """Error function identifier used in saved models."""
+        return self._error_func_name
+
+    @property
+    def error_method_name(self) -> str:
+        """Error evaluation method identifier used in saved models."""
+        return self._error_method_name
+
     def is_equal(self, other: "StructureError") -> bool:
         """
         Check equality with another StructureError.
@@ -1084,6 +1094,21 @@ class Structure3D(StructureCore, StructureError):
         StructureCore.__init__(self, coordinate, geometry)
         StructureError.__init__(self, error_func, error_method)
 
+    def prepare_fit(self, *, geometry: str | None = None) -> tuple[Callable, "Parameters"]:
+        """Return the objective and independent working parameters for one fit.
+
+        A preliminary geometry starts from its own defaults and inherits only
+        shared bounds and equality constraints. Its objective must evaluate
+        that geometry with the same coordinate system and error definitions.
+        """
+        if geometry is None:
+            return self._error_method, self.parameters.new()
+
+        preliminary = Structure3D(self._coordinate, geometry, self.error_func_name, self.error_method_name)
+        params = preliminary.parameters.new()
+        params.inherit_constraints(self.parameters)
+        return preliminary._error_method, params
+
     def fit(self, pos: np.ndarray, optimizer: None | OptimizerBase = None, estimate: bool = True) -> "ModelResult":
         """
         Fit the structure to the given positions.
@@ -1103,7 +1128,7 @@ class Structure3D(StructureCore, StructureError):
             else:
                 optimizer = Optimizer.get_plugin(name="OptimizerScipy")(algorithm="Powell")
 
-        parameters_set = self.parameters.new()
+        objective, parameters_set = self.prepare_fit()
 
         if estimate:
             estimate_params = self.estimate_parameters(pos)
@@ -1111,7 +1136,7 @@ class Structure3D(StructureCore, StructureError):
             parameters_set.set_value(**filtered_estimate_params)
             parameters_set.clip_to_bounds()
 
-        op_res = optimizer.fit(self._error_method, parameters_set, func_kwargs={"pos": pos})
+        op_res = optimizer.fit(objective, parameters_set, func_kwargs={"pos": pos})
         for i, j in op_res.params.items():
             parameters_set[i] = j
 

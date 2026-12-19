@@ -122,3 +122,31 @@ def test_free_ellipticity_rejects_conflicting_constraint():
     obj.structure.parameters.fix_parameters(eps_ab=0.3)
     with pytest.raises(KeyError, match="eps_ab"):
         EllipsoidFitWorkflow()(obj, 3.0, fix_eps=False)
+
+
+def test_fit_objective_and_parameter_ownership():
+    structure = analyzer("Ellipsoid_S").structure
+    structure.parameters["ang2"].ub = 0.5
+    structure.parameters.add_equal_constraints(ang3=lambda p: 2 * p["ang2"])
+    structure.parameters.fix_parameters(sc=1.5)
+    structure.parameters.add_info(sample=123)
+
+    objective, params = structure.prepare_fit(geometry="Ellipsoid")
+    assert objective.__self__.geometry_name == "Ellipsoid"
+    assert objective.__self__.coordinate_name == structure.coordinate_name
+    assert objective.__name__ == structure.error_method_name
+    assert objective.__self__.error_func_name == structure.error_func_name
+    assert params["ang2"].ub == 0.5
+    assert set(params.constraint_keys()) == {"ang3"}
+    assert "sample" not in params.info_keys()
+    params["ang2"] = 0.2
+    assert params["ang3"] == pytest.approx(0.4)
+    params["ang2"].ub = 0.3
+    assert structure.parameters["ang2"].ub == 0.5
+
+    objective, params = structure.prepare_fit()
+    assert objective.__self__ is structure
+    assert params["sample"] == 123
+    assert params["sc"] == 1.5
+    params["ang2"].ub = 0.1
+    assert structure.parameters["ang2"].ub == 0.5

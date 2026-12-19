@@ -12,7 +12,6 @@ import numpy as np
 from gal3d.field import SphVector
 from gal3d.model_workflow.fit_workflow import FitInput, FitWorkflowBase
 from gal3d.optimization.result import ModelResult
-from gal3d.shape import Structure3D
 from gal3d.util.errors import InsufficientPointsError, PoorUniformityError
 
 if TYPE_CHECKING:
@@ -162,7 +161,7 @@ class EllipsoidFitWorkflow(FitWorkflowBase):
         )
         preliminary = self._fit_initial_ellipsoid(obj, data, setup) if setup.two_stage else None
 
-        params = obj.structure.parameters.new()
+        objective, params = obj.structure.prepare_fit()
         setup.apply(params)
         fixed = set()
         if preliminary is None:
@@ -183,7 +182,7 @@ class EllipsoidFitWorkflow(FitWorkflowBase):
             params.fix_parameters(**{name: preliminary[name] for name in fixed})
 
         params.add_info(**info)
-        result = obj.optimizer.fit(obj.structure._error_method, params, func_kwargs=data)
+        result = obj.optimizer.fit(objective, params, func_kwargs=data)
         if preliminary is not None:
             for name in fixed:
                 params.del_equal_constraints(name)
@@ -196,18 +195,7 @@ class EllipsoidFitWorkflow(FitWorkflowBase):
     @staticmethod
     def _fit_initial_ellipsoid(obj: "Gal3DAnalyzer", data: dict, setup: _ShellParameters) -> dict[str, float]:
         """Fit a standard ellipsoid with the target structure's shared bounds and constraints."""
-        structure = obj.structure
-        ellipsoid = Structure3D(
-            structure._coordinate, "Ellipsoid", structure._error_func_name, structure._error_method_name
-        )
-        source = structure.parameters
-        params = ellipsoid.parameters.new()
-        for name in source.keys() & params.keys():
-            original = source.get_parameter(name)
-            params.get_parameter(name).assign_bounds(original.lb, original.ub)
-        for name in source.constraint_keys() & params.keys():
-            params.add_equal_constraints(**{name: source._equal_constraints[name]})
-
+        objective, params = obj.structure.prepare_fit(geometry="Ellipsoid")
         setup.apply(params)
         params.set_value(a=setup.radius)
-        return obj.optimizer.fit(ellipsoid._error_method, params, func_kwargs=data).params
+        return obj.optimizer.fit(objective, params, func_kwargs=data).params

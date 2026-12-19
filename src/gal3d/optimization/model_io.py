@@ -363,8 +363,8 @@ class ModelIOBase(PluginBase):
         meta_data: MetaDataDict = MetaDataDict(
             coordinate_name=model.structure.coordinate_name,
             geometry_name=model.structure.geometry_name,
-            error_method_name=getattr(model.structure, "_error_method_name", None),
-            error_func_name=getattr(model.structure, "_error_func_name", None),
+            error_method_name=getattr(model.structure, "error_method_name", None),
+            error_func_name=getattr(model.structure, "error_func_name", None),
         )
         meta_data["model_count"] = len(model)
         return meta_data

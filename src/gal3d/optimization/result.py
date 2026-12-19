@@ -249,8 +249,8 @@ class Models(ABC):
 
     def _summary_fields(self) -> dict[str, str]:
         """Collect summary fields for the repr / HTML header line."""
-        coor = getattr(self.structure, "_coordinate_name", "N/A")
-        shape = getattr(self.structure, "_geometry_name", "N/A")
+        coor = getattr(self.structure, "coordinate_name", "N/A")
+        shape = getattr(self.structure, "geometry_name", "N/A")
         return {"num": str(len(self)), "coordinate": coor, "geometry": shape}
 
     def _extra_columns(self) -> list[str]:
@@ -552,7 +552,7 @@ class ModelResult(Models):
 
     def _summary_fields(self) -> dict[str, str]:
         fields = super()._summary_fields()
-        fields["error_method"] = getattr(self._structure, "_error_method_name", "N/A")
+        fields["error_method"] = getattr(self._structure, "error_method_name", "N/A")
         return fields
 
     def _extra_columns(self) -> list[str]:

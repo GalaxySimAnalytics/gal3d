@@ -832,6 +832,14 @@ class ConstrainedParameterDict(ParameterDict):
         else:
             return function
 
+    def inherit_constraints(self, source: "ConstrainedParameterDict") -> None:
+        """Copy bounds and equality rules for matching free parameters, retaining local initial values."""
+        for name in source.keys() & self.keys():
+            original = source.get_parameter(name)
+            self.get_parameter(name).assign_bounds(original.lb, original.ub)
+        for name in source.constraint_keys() & self.keys():
+            self.add_equal_constraints(**{name: source._equal_constraints[name]})
+
     def get_constraint(self, name: str) -> float:
         """Get the value of a constrained parameter by applying its constraint function."""
         if name in self._equal_constraints:

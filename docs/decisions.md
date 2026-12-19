@@ -44,7 +44,7 @@ The import graph permits eight local calls that would otherwise close a cycle. I
 
 Inside the library, import named objects from their defining modules when the facade uses lazy attribute resolution. A broad package exemption would conceal unrelated cycles. Keep external package imports available. Static checks also protect registry and solver state, storage, plotting, optional optimizer adapters and the analyzer entry point.
 
-Mypy gives a sibling stub precedence over a Python implementation. Run the implementation files separately and verify all generated lookups against the registry with the complete solver set installed. The package ships the PEP 561 marker. Pull requests run on one locked environment. Maintainers can dispatch the wider compatibility matrix.
+Mypy gives a sibling stub precedence over a Python implementation. Run the implementation files separately and verify all generated lookups against the registry with the complete solver set installed. The package ships the PEP 561 marker. Pull requests run on one locked Python 3.12 environment and exercise the built wheel after the source suite. The development version matches the available binary dependencies in the lock file. Runtime metadata continues to support Python 3.10 and later. Maintainers can dispatch the wider compatibility matrix.
 
 ## 7. Validate at the numerical boundary
 

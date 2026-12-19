@@ -149,13 +149,13 @@ then run the following commands to set up the development environment:
 ```bash
 git clone https://github.com/GalaxySimAnalytics/gal3d.git
 cd gal3d
-make setup
+UV_PYTHON=3.12 make setup
 ```
 **Windows** (PowerShell, no `make`):
 ```powershell
 git clone https://github.com/GalaxySimAnalytics/gal3d.git
 cd gal3d
-uv sync --locked --extra dev --extra tests --extra optimizer
+uv sync --python 3.12 --locked --extra dev --extra tests --extra optimizer
 uv run --no-sync pre-commit install
 ```
 

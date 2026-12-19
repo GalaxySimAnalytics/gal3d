@@ -55,7 +55,7 @@ Run `python tests/test_architecture.py > dependencies.dot` in the repository roo
 
 Pytest also accounts for implicit package initialization when a dependency crosses a package boundary. The scanner reads Python ASTs, direct Cython imports and the shared include. It ignores type-checking branches. It checks ordinary imports and the current Cython syntax, with dynamic plugin discovery covered separately by registry and stub tests. See [the allowed deferred calls](decisions.md#6-guard-imports-and-the-release-surface).
 
-Run `uv sync --locked --extra tests --extra dev --extra optimizer` in a new worktree. Run `make check` and `make test` before integration. On systems without Make the commands are
+Run `uv sync --python 3.12 --locked --extra tests --extra dev --extra optimizer` in a new worktree. Run `make check` and `make test` before integration. On systems without Make the commands are
 
 ```sh
 uv run --no-sync ruff check --no-fix
@@ -65,7 +65,7 @@ uv run --no-sync python .tools/generate_plugin_stubs.py --check
 uv run --no-sync pytest tests/ --cov=gal3d --cov-report=term-missing
 ```
 
-Keep all optional optimizers installed for stub generation. Run the generator without `--check` after changing plugin signatures, then review the generated diff. Run `uv build` to build an sdist and compile its wheel. Use the checkout for the full data suite. The TNG50 sample is tracked in Git and excluded from distributions.
+Keep all optional optimizers installed for stub generation. Run the generator without `--check` after changing plugin signatures, then review the generated diff. Run `uv build --python 3.12` to build an sdist and compile its wheel. The pull request job installs that wheel and reruns the native module, type marker and registry tests against it. Use the checkout for the full data suite. The TNG50 sample is tracked in Git and excluded from distributions.
 
 ## Contract tests by change
 

@@ -21,6 +21,11 @@ jobs:
       - run: uv sync --python 3.12 --locked --extra dev --extra tests --extra optimizer
       - run: make check
       - run: make test
+      - name: Verify the wheel built from the source distribution
+        run: |
+          uv build --python 3.12
+          uv pip install --no-deps --reinstall-package gal3d dist/*.whl
+          uv run --no-sync python -m pytest tests/test_native_build.py tests/test_plugin_registry.py
 
   test:
     if: github.event_name == 'workflow_dispatch'

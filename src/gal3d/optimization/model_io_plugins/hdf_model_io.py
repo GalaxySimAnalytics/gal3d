@@ -7,7 +7,8 @@ import ast
 import json
 import logging
 import os
-import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import Any, Literal
 
 import h5py
@@ -226,12 +227,6 @@ def _decode_json(field_group: h5py.Group) -> list[Any]:
     return [None if mask[i] else json.loads(values[i]) for i in range(len(values))]
 
 
-def _decode_repr(field_group: h5py.Group) -> list[Any]:
-    values = field_group["values"].asstr()[()]
-    mask = field_group["isnull"][()]
-    return [None if mask[i] else values[i] for i in range(len(values))]
-
-
 _OPT_COLUMN_DECODERS: dict[str, Any] = {
     "scalar_float": _decode_scalar_float,
     "scalar_bool": _decode_scalar_bool,
@@ -239,7 +234,7 @@ _OPT_COLUMN_DECODERS: dict[str, Any] = {
     "ndarray_stack": _decode_ndarray_stack,
     "ndarray_ragged": _decode_ndarray_ragged,
     "json": _decode_json,
-    "repr": _decode_repr,
+    "repr": _decode_string,  # Fallback repr values stay as text.
 }
 
 
@@ -385,50 +380,42 @@ class HDF5ModelIO(ModelIOBase):
                 field_group.create_dataset(name, data=value, compression=compression)
 
     @classmethod
+    @contextmanager
+    def _open_group(cls, filename: str, group_path: str) -> Iterator[h5py.Group]:
+        """Validate the path and keep the file open only while its contents are being read."""
+        group_path = cls.standardize_group_path(group_path)
+        with h5py.File(filename, "r") as file:
+            if group_path not in file:
+                raise ValueError(
+                    f"Group '{group_path}' not found in file '{filename}'. Check the group path or file integrity."
+                )
+            yield file[group_path]
+
+    @classmethod
     def _load_metadata_from_file(
         cls, filename: str, keys: list[str] | None = None, group_path: str = "/", **kwargs: Any
     ) -> MetaDataDict:
         """Load metadata from the HDF5 file."""
-        group_path = cls.standardize_group_path(group_path)
-        with h5py.File(filename, "r") as f:
-            if group_path not in f:
-                raise ValueError(
-                    f"Group '{group_path}' not found in file '{filename}'. Check the group path or file integrity."
-                )
-            group = f[group_path]
-            meta_group = group[cls.meta_group]
-            meta = MetaDataDict()
-            # Load all keys from attrs and datasets
-            load_keys = list(meta_group.attrs.keys()) + list(meta_group.keys()) if keys is None else keys
-            for key in load_keys:
-                meta[key] = _load_hdf_value(meta_group, key)
-        return meta
+        with cls._open_group(filename, group_path) as group:
+            return cls._load_metadata_from_group(group[cls.meta_group], keys)
 
     @classmethod
     def _load_parameters_from_file(cls, filename: str, group_path: str = "/", **kwargs: Any) -> list[Parameters]:
         """Load model parameters from the HDF5 file."""
-        group_path = cls.standardize_group_path(group_path)
-        with h5py.File(filename, "r") as f:
-            if group_path not in f:
-                raise ValueError(
-                    f"Group '{group_path}' not found in file '{filename}'. Check the group path or file integrity."
-                )
-            return cls._load_params_from_group(f[group_path][cls.parameter_group])
+        with cls._open_group(filename, group_path) as group:
+            return cls._load_params_from_group(group[cls.parameter_group])
 
     @classmethod
     def _load_opt_from_file(cls, filename: str, group_path: str = "/", **kwargs: Any) -> list[OptimizeResult]:
         """Load optimization results from the HDF5 file."""
-        group_path = cls.standardize_group_path(group_path)
-        with h5py.File(filename, "r") as f:
-            if group_path not in f:
-                raise ValueError(
-                    f"Group '{group_path}' not found in file '{filename}'. Check the group path or file integrity."
-                )
-            return cls._load_opt_from_group(f[group_path][cls.opt_group])
+        with cls._open_group(filename, group_path) as group:
+            return cls._load_opt_from_group(group[cls.opt_group])
 
-    # ------------------------------------------------------------------
-    # Internal group-based helpers (no file I/O; reused by load() override)
-    # ------------------------------------------------------------------
+    @staticmethod
+    def _load_metadata_from_group(meta_group: h5py.Group, keys: list[str] | None) -> MetaDataDict:
+        if keys is None:
+            keys = list(meta_group.attrs.keys()) + list(meta_group.keys())
+        return MetaDataDict({key: _load_hdf_value(meta_group, key) for key in keys})
 
     @classmethod
     def _load_params_from_group(cls, params_group: h5py.Group) -> list[Parameters]:
@@ -522,48 +509,20 @@ class HDF5ModelIO(ModelIOBase):
         ModelResult
             The loaded model result.
         """
-        start_time = time.time()
-        group_path = cls.standardize_group_path(group_path)
+        # Keep the positional group_path argument supported by this plugin.
+        return super().load(filename, structure, group_path=group_path)
 
-        with h5py.File(filename, "r") as f:
-            if group_path not in f:
-                raise ValueError(
-                    f"Group '{group_path}' not found in file '{filename}'. Check the group path or file integrity."
-                )
-            group = f[group_path]
-
-            # Reconstruct structure from stored metadata if not provided
-            if structure is None:
-                meta_group = group[cls.meta_group]
-                meta_keys = ["coordinate_name", "geometry_name", "error_method_name", "error_func_name"]
-                metadata = MetaDataDict({k: _load_hdf_value(meta_group, k) for k in meta_keys})
-                if metadata.get("error_method_name") is None or metadata.get("error_func_name") is None:
-                    structure = StructureCore(
-                        coordinate=metadata["coordinate_name"], geometry=metadata["geometry_name"]
-                    )
-                else:
-                    structure = Structure3D(
-                        coordinate=metadata["coordinate_name"],
-                        geometry=metadata["geometry_name"],
-                        error_func=metadata["error_func_name"],
-                        error_method=metadata["error_method_name"],
-                    )
-
-            param_sets = cls._load_params_from_group(group[cls.parameter_group])
-            opt_results = cls._load_opt_from_group(group[cls.opt_group])
-
-        # add_derived is cheap (no I/O) and must happen after file closes
-        derived_funcs = structure.derived_param_funcs()
-        for param_set in param_sets:
-            param_set.add_derived(derived_funcs)
-
-        result = ModelResult(structure=structure, optimize_result=opt_results[0], parameters=param_sets[0])
-        result._param_sets = param_sets
-        result._opt_results = opt_results
-
-        elapsed = time.time() - start_time
-        logger.debug("Model loaded from %s in %.2f seconds (n: %d)", filename, elapsed, len(param_sets))
-        return result
+    @classmethod
+    def _read_model(
+        cls, filename: str, metadata_keys: list[str], /, group_path: str = "/", **kwargs: Any
+    ) -> tuple[MetaDataDict, list[Parameters], list[OptimizeResult]]:
+        with cls._open_group(filename, group_path) as group:
+            metadata = (
+                cls._load_metadata_from_group(group[cls.meta_group], metadata_keys) if metadata_keys else MetaDataDict()
+            )
+            params = cls._load_params_from_group(group[cls.parameter_group])
+            results = cls._load_opt_from_group(group[cls.opt_group])
+        return metadata, params, results
 
     # ------------------------------------------------------------------
     # Selective column loader  (fast path — no Parameters construction)
@@ -596,13 +555,8 @@ class HDF5ModelIO(ModelIOBase):
         dict[str, Any]
             Mapping of column name to numpy array of shape ``(n_models,)``.
         """
-        group_path = cls.standardize_group_path(group_path)
-        with h5py.File(filename, "r") as f:
-            if group_path not in f:
-                raise ValueError(
-                    f"Group '{group_path}' not found in file '{filename}'. Check the group path or file integrity."
-                )
-            params_group = f[group_path][cls.parameter_group]
+        with cls._open_group(filename, group_path) as group:
+            params_group = group[cls.parameter_group]
             all_param_names: list[str] = list(params_group.attrs["param_names"])
             all_info_names: list[str] = list(params_group.attrs["info_names"])
 

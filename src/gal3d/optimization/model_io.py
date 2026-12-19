@@ -177,10 +177,10 @@ class ModelIOBase(PluginBase):
 
         start_time = time.time()
 
+        keys = ["coordinate_name", "geometry_name", "error_method_name", "error_func_name"] if structure is None else []
+        metadata, param_sets, opt_results = cls._read_model(filename, keys, **kwargs)
+
         if structure is None:
-            metadata = cls._load_metadata_from_file(
-                filename, keys=["coordinate_name", "geometry_name", "error_method_name", "error_func_name"], **kwargs
-            )
             if metadata.get("error_method_name") is None or metadata.get("error_func_name") is None:
                 structure = StructureCore(coordinate=metadata["coordinate_name"], geometry=metadata["geometry_name"])
             else:
@@ -191,17 +191,23 @@ class ModelIOBase(PluginBase):
                     error_func=metadata["error_func_name"],
                 )
 
-        param_sets = cls._load_parameters_from_file(filename, **kwargs)
+        derived_funcs = structure.derived_param_funcs()
         for param_set in param_sets:
-            param_set.add_derived(structure.derived_param_funcs())
-        opt_results = cls._load_opt_from_file(filename, **kwargs)
-        result = ModelResult(structure=structure, optimize_result=opt_results[0], parameters=param_sets[0])
-        # Replace the lists with all loaded data
-        result._param_sets = param_sets
-        result._opt_results = opt_results
+            param_set.add_derived(derived_funcs)
+        result = ModelResult._from_rows(structure, param_sets, opt_results)
         elapsed = time.time() - start_time
         logger.debug("Model loaded from %s in %.2f seconds (n: %d)", filename, elapsed, len(param_sets))
         return result
+
+    @classmethod
+    def _read_model(
+        cls, filename: str, metadata_keys: list[str], /, **kwargs: Any
+    ) -> tuple[MetaDataDict, list[Parameters], list[OptimizeResult]]:
+        """Read raw model data. Plugins can batch these reads to share one open file."""
+        metadata = (
+            cls._load_metadata_from_file(filename, keys=metadata_keys, **kwargs) if metadata_keys else MetaDataDict()
+        )
+        return metadata, cls._load_parameters_from_file(filename, **kwargs), cls._load_opt_from_file(filename, **kwargs)
 
     @classmethod
     def load_columns(cls, filename: str, param_keys: list[str] | None = None, **kwargs: Any) -> dict[str, Any]:
@@ -355,12 +361,12 @@ class ModelIOBase(PluginBase):
             The extracted metadata.
         """
         meta_data: MetaDataDict = MetaDataDict(
-            coordinate_name=model._structure._coordinate_name,
-            geometry_name=model._structure._geometry_name,
-            error_method_name=getattr(model._structure, "_error_method_name", None),
-            error_func_name=getattr(model._structure, "_error_func_name", None),
+            coordinate_name=model.structure.coordinate_name,
+            geometry_name=model.structure.geometry_name,
+            error_method_name=getattr(model.structure, "_error_method_name", None),
+            error_func_name=getattr(model.structure, "_error_func_name", None),
         )
-        meta_data["model_count"] = len(model._param_sets)
+        meta_data["model_count"] = len(model)
         return meta_data
 
     @classmethod
@@ -426,7 +432,7 @@ class ModelIOBase(PluginBase):
         result_names: list[str] = []
 
         for key in result_keys:
-            column = []
+            column: list[Any] = []
             for i, opt_result in enumerate(model._opt_results):
                 if key not in opt_result:
                     logger.debug("Result key '%s' not found in optimization result %d.", key, i)

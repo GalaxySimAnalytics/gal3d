@@ -526,6 +526,16 @@ class ModelResult(Models):
         # Cache OptimizeResult fields for __getattr__ and __dir__
         self._optimize_result_attrs = set(optimize_result.keys())
 
+    @classmethod
+    def _from_rows(
+        cls, structure: Structure3D | StructureCore, param_sets: list["Parameters"], opt_results: list[OptimizeResult]
+    ) -> "ModelResult":
+        """Take ownership of materialized rows, using the first result to define attribute access."""
+        result = cls(structure=structure, optimize_result=opt_results[0], parameters=param_sets[0])
+        result._param_sets = param_sets
+        result._opt_results = opt_results
+        return result
+
     # ------------------------------------------------------------------
     # Display hooks (override Models defaults)
     # ------------------------------------------------------------------
@@ -720,11 +730,7 @@ class ModelResult(Models):
         """
         Create a shallow copy of this ModelResult object.
         """
-        new_obj = ModelResult(
-            structure=self._structure, optimize_result=self._opt_results[0], parameters=self._param_sets[0]
-        )
-        new_obj._opt_results = self._opt_results.copy()
-        new_obj._param_sets = self._param_sets.copy()
+        new_obj = ModelResult._from_rows(self._structure, self._param_sets.copy(), self._opt_results.copy())
         new_obj._optimize_result_attrs = self._optimize_result_attrs.copy()
         return new_obj
 

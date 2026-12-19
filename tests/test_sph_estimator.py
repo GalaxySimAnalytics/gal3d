@@ -74,3 +74,54 @@ def test_gradient_accepts_fortran_and_transposed_positions(particles):
     alternate = DensityEstimatorSPH(np.asfortranarray(pos), mass, k_nearest=7, workers=1)
     np.testing.assert_array_equal(alternate.gradient, reference.gradient)
     np.testing.assert_array_equal(alternate.get_gradient(targets.T.copy()), reference.get_gradient(targets))
+
+
+@pytest.mark.parametrize("method", ["get_gradient", "get_parameter"])
+def test_native_dispatch_rejects_incomplete_neighbors(particles, monkeypatch, method):
+    def unexpected_kernel(*args):
+        pytest.fail("Incomplete neighbor data reached the native kernel")
+
+    monkeypatch.setattr(sph, "sph_density", unexpected_kernel)
+    monkeypatch.setattr(sph, "sph_gradient", unexpected_kernel)
+    pos, mass = particles
+    est = DensityEstimatorSPH(pos, mass, k_nearest=5, workers=1)
+    query = getattr(est, method)
+    target = [[0.0, 0.0, 0.0]]
+    missing = len(pos) + 1
+    assert np.isinf(est.get_hsm(target, k=missing)[0])
+    assert np.isfinite(est.get_hsm(target, k=[missing, 2])[0])
+    for options in ({"k": missing}, {"k": [missing, 2]}, {"distance_upper_bound": 0.001}):
+        with pytest.raises(ValueError, match="missing neighbors"):
+            query(target, **options)
+
+    short_mass = DensityEstimatorSPH(pos, mass[:2], k_nearest=5, workers=1)
+    with pytest.raises(ValueError, match="mass"):
+        getattr(short_mass, method)(target)
+
+
+def test_small_particle_sets_can_still_query_lengths_and_override_k(particles):
+    pos, mass = particles
+    est = DensityEstimatorSPH(pos, mass, k_nearest=32, workers=1)
+    assert np.isinf(est.hsm).all()
+    assert np.isfinite(est.get_parameter(pos, k=5)).all()
+    assert np.isfinite(est.get_gradient(pos, k=[3, 5])).all()
+
+
+@pytest.mark.parametrize("method", ["get_parameter", "get_gradient"])
+def test_native_dispatch_requires_neighbor_matrix_and_supports_empty_targets(particles, method):
+    est = DensityEstimatorSPH(*particles, k_nearest=5, workers=1)
+    query = getattr(est, method)
+    with pytest.raises(ValueError, match="neighbor matrix"):
+        query([[0, 0, 0]], k=1)
+    with pytest.raises(ValueError, match="positive"):
+        query([[0, 0, 0]], k=[0, 1])
+    assert query([]).shape == ((0,) if method == "get_parameter" else (0, 3))
+
+
+def test_single_neighbor_lengths_preserve_target_axis(particles):
+    est = DensityEstimatorSPH(*particles, k_nearest=1, workers=1)
+    target = [0.5, -0.2, 0.7]
+    expected, _ = est.tree.query([target], k=1)
+    np.testing.assert_array_equal(est.get_hsm(target), expected)
+    np.testing.assert_array_equal(est.hsm, np.zeros(len(particles[0])))
+    assert np.isinf(est.get_hsm(target, distance_upper_bound=0.001)[0])

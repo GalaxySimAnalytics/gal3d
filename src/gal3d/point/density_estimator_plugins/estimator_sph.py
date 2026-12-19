@@ -25,8 +25,10 @@ class DensityEstimatorSPH(DensityEstimatorBase):
 
     Notes
     -----
-    The cached properties and query methods are documented individually. This class
-    mainly configures the KD-tree workflow and neighbor-selection options.
+    Density and gradient evaluation require all requested neighbors. Missing
+    neighbors (too few particles or too small a cutoff) raise ``ValueError``.
+    ``get_hsm`` reports the KD-tree distance, including infinity for missing
+    neighbors.
     """
 
     def __init__(
@@ -68,12 +70,34 @@ class DensityEstimatorSPH(DensityEstimatorBase):
         """Normalize targets and apply per-call overrides without changing the estimator defaults."""
         positions = np.asarray(self.pos) if target_pos is self.pos else self.to_3d_array(target_pos)
         query = update_dict_value(self._tree_query_options, options) if options else self._tree_query_options
+        if np.min(query["k"]) < 1:
+            raise ValueError("KDTree neighbor ranks must be positive.")
         distances, indices = self.tree.query(positions, **query)
         return positions, distances, indices
+
+    def _validate_neighbors(self, indices: np.ndarray, k: Any) -> None:
+        """Check array dimensions and offsets before passing raw pointers to sph_density.h."""
+        count = self.tree.n
+        if np.shape(self.mass) != (count,) or np.shape(self.pos) != (count, 3):
+            raise ValueError("SPH requires one mass and one 3D position per particle in the KDTree.")
+        if indices.ndim != 2 or not indices.shape[1]:
+            raise ValueError("SPH requires a neighbor matrix. Use k >= 2 or a sequence of neighbor ranks.")
+        # The kernels calculate flat offsets into neighbors and xyz arrays with C int.
+        if max(indices.size, 3 * len(indices), 3 * count) > np.iinfo(np.intc).max:
+            raise ValueError("SPH arrays exceed the native index range.")
+
+        # KDTree pads missing neighbors with index count. For scalar k, padding
+        # is always at the end. Explicit ranks can request neighbors in any order.
+        check = indices[:, -1] if np.isscalar(k) else indices
+        if check.max(initial=-1) >= count:
+            raise ValueError("SPH query has missing neighbors. Reduce k or increase the distance cutoff.")
 
     def _evaluate(self, target_pos: ArrayLike, options: dict[str, Any], *, gradient: bool) -> np.ndarray:
         """Prepare the contiguous, aligned buffers read by the two native SPH kernels."""
         targets, distances, indices = self._query(target_pos, options)
+        self._validate_neighbors(indices, options.get("k", self._tree_query_options["k"]))
+        if len(targets) == 0:
+            return np.empty((0, 3) if gradient else (0,), dtype=np.float64)
         distances = np.require(distances, dtype=np.float64, requirements=("C", "A"))
         indices = np.require(indices, dtype=np.int32, requirements=("C", "A"))
         mass = np.require(self.mass, dtype=np.float64, requirements=("C", "A"))
@@ -102,6 +126,8 @@ class DensityEstimatorSPH(DensityEstimatorBase):
             The estimated half-smooth lengths at the target positions.
         """
         _, distances, _ = self._query(target_pos, kwargs)
+        if distances.ndim == 1:  # KDTree squeezes the neighbor axis for scalar k=1.
+            return distances
         # The cached vector must not retain the entire (n, k) distance matrix.
         return distances[:, -1].copy()
 

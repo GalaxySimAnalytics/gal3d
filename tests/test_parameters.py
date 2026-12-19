@@ -344,3 +344,26 @@ class TestParameters:
         assert np.allclose(bounds.ub, [np.inf, np.inf])
         vals = pd.values_list()
         assert vals == [1., 2.]
+
+
+def test_parameter_copy_detaches_order_constraints_and_metadata_keys():
+    params = Parameters(a=2.0, b=3.0)
+    data = np.arange(3)
+    params.add_info(data=data)
+    params.fix_parameters(b=4.0)
+    clone = params.copy()
+    clone.del_equal_constraints("b")
+    clone.fix_parameters(a=0.5)
+    clone["c"] = 3.0
+    clone.add_info(label="clone")
+    clone.add_derived("twice", lambda p: 2 * p["b"])
+
+    assert list(params.constraint_keys()) == ["b"]
+    assert params.all_parameter_names == ["a", "b"]
+    assert params["b"] == 4.0
+    assert params["a"] == 2.0
+    assert list(params.info_keys()) == ["data"]
+    assert "twice" not in params.derived_keys()
+    assert clone["data"] is data
+    params.del_equal_constraints("b")
+    assert params["b"] == 3.0

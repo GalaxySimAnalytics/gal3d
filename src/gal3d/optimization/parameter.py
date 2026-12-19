@@ -15,9 +15,8 @@ from scipy.optimize import Bounds
 
 from .util import truncate
 
-# from optimagic import Bounds
-
 _ParamDict = TypeVar("_ParamDict", bound="ParameterDict")
+_ConstrainedParamDict = TypeVar("_ConstrainedParamDict", bound="ConstrainedParameterDict")
 _RichParamDict = TypeVar("_RichParamDict", bound="RichParameterDict")
 
 logger = logging.getLogger("gal3d.optimization.parameter")
@@ -660,6 +659,16 @@ class ConstrainedParameterDict(ParameterDict):
         super().__init__(*args, **kwargs)
         self._parameter_names = list(self.keys())
 
+    def copy(self: _ConstrainedParamDict) -> _ConstrainedParamDict:
+        """Keep constraint edits and the original parameter order local to the copy."""
+        result = super().copy()
+        result._equal_constraints = self._equal_constraints.copy()
+        result._constraints_parameters = {
+            name: Parameter(value) for name, value in self._constraints_parameters.items()
+        }
+        result._parameter_names = self._parameter_names.copy()
+        return result
+
     def add_equal_constraints(self, **kwargs: Callable[[dict[str, float]], float]) -> None:
         """
         Add equality constraints to parameters.
@@ -962,6 +971,13 @@ class RichParameterDict(ParameterDict):
         super().__init__(*args, **kwargs)
         self._derived = {}
         self._info = {}
+
+    def copy(self: _RichParamDict) -> _RichParamDict:
+        """Detach metadata keys while retaining shared callbacks and large data arrays."""
+        result = super().copy()
+        result._derived = self._derived.copy()
+        result._info = self._info.copy()
+        return result
 
     def add_derived(self, name_or_dict: str | dict[str, Callable], func: Callable | None = None) -> None:
         """

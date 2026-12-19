@@ -215,25 +215,13 @@ class PluginManagerRegistry:
         readable, colorized, hierarchical format (if supported by the active
         log handler). It also logs errors encountered while retrieving plugins.
         """
-        from .log import DirectOutputHandler
+        from .log import _display_logger
         from .util.string_format import string_formatter
 
-        # Create a dedicated logger
-        plugin_display = logging.getLogger("gal3d.plugin.display")
-        plugin_display.setLevel(logging.INFO)
-        plugin_display.propagate = False  # Prevent messages from propagating to parent logger
-
-        # Add direct output handler
-        handler = DirectOutputHandler()
-        plugin_display.addHandler(handler)
-
-        # Log to main logger
-        main_logger = logging.getLogger("gal3d.plugin")
-
-        try:
+        with _display_logger("gal3d.plugin.display") as plugin_display:
             managers = cls.all_managers()
             if not managers:
-                main_logger.warning("No plugin managers registered")
+                logger.warning("No plugin managers registered")
                 plugin_display.info(string_formatter("No plugin managers registered.", fg_color="yellow", bold=True))
                 return
             n_managers = len(managers.keys())
@@ -261,12 +249,9 @@ class PluginManagerRegistry:
                     plugin_display.info(
                         string_formatter(f"  - Error retrieving plugins: {str(e)}", fg_color="red", italics=True)
                     )
-                    main_logger.error("Error retrieving plugins from %s: %s", manager_name, str(e))
+                    logger.error("Error retrieving plugins from %s: %s", manager_name, str(e))
 
                 plugin_display.info("")
-        finally:
-            # Clean up handler
-            plugin_display.removeHandler(handler)
 
 
 class PluginBase:

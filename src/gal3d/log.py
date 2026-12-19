@@ -9,6 +9,8 @@ optional file logging without color codes.
 
 import logging
 import sys
+from collections.abc import Iterator
+from contextlib import contextmanager
 
 from .configuration import LoggerConfig, config
 from .util.string_format import string_formatter
@@ -71,6 +73,24 @@ class DirectOutputHandler(logging.Handler):
         """
         # Just return the message part without any formatting
         return record.msg
+
+
+@contextmanager
+def _display_logger(name: str) -> Iterator[logging.Logger]:
+    """Send preformatted summaries to stdout without changing the caller's logging setup."""
+    display = logging.getLogger(name)
+    level, propagate = display.level, display.propagate
+    handler = DirectOutputHandler()
+    try:
+        display.setLevel(logging.INFO)
+        display.propagate = False
+        display.addHandler(handler)
+        yield display
+    finally:
+        display.removeHandler(handler)
+        display.setLevel(level)
+        display.propagate = propagate
+        handler.close()
 
 
 class ColorFormatter(logging.Formatter):

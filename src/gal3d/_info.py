@@ -5,8 +5,6 @@ version, logo, and information display function.
 
 """
 
-import logging
-
 from gal3d.util.string_format import string_formatter
 
 __version__ = "1.0.0"
@@ -45,17 +43,9 @@ def print_gal3d_info(show_plugins=True):
     """
     import shutil
 
-    from gal3d.log import DirectOutputHandler
+    from gal3d.log import _display_logger
 
-    info_logger = logging.getLogger("gal3d.info")
-    info_logger.setLevel(logging.INFO)
-    info_logger.propagate = False  # prevent propagation to parent logger
-
-    # Add direct output handler
-    handler = DirectOutputHandler()
-    info_logger.addHandler(handler)
-
-    try:
+    with _display_logger("gal3d.info") as info_logger:
         # Define consistent width for all components
         width = shutil.get_terminal_size().columns
         # Display welcome message and version information
@@ -87,9 +77,6 @@ def print_gal3d_info(show_plugins=True):
 
             # Add another separator line at the end
             info_logger.info(separator)
-    finally:
-        # Clean up handlers
-        info_logger.removeHandler(handler)
 
 
 # If the script is run directly, display information automatically

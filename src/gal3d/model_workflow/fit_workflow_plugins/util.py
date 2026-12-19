@@ -2,10 +2,13 @@ from typing import Any
 
 import numpy as np
 from numpy.typing import NDArray
+from scipy.spatial.transform import Rotation
 
 from gal3d.optimization.optimizer import OptimizeResult
 from gal3d.optimization.result import ModelResult
 from gal3d.shape import StructureCore
+from gal3d.shape.coordinate import Coordinate
+from gal3d.shape.geometry import Geometry
 
 ArrayF = NDArray[np.floating[Any]]
 
@@ -30,63 +33,16 @@ def _periodic_diff(a: float, b: float, period: float = 2 * np.pi) -> float:
     return float(np.abs(d))
 
 
-def _prepare_bins(r: np.ndarray, rmin: float, rmax: float, nbins: int, bins: str) -> tuple[np.ndarray, np.ndarray]:
-    """
-    Prepare radial bin edges and representative radii.
-
-    Parameters
-    ----------
-    r : ndarray of float
-        Particle radii.
-    rmin, rmax : float
-        Minimum and maximum radii for binning.
-    nbins : int
-        Number of radial bins.
-    bins : {'equal', 'log', 'lin'}
-        Binning scheme:
-        * ``'equal'`` – equal number of particles per bin
-        * ``'log'``   – logarithmically spaced in radius
-        * ``'lin'``   – linearly spaced in radius
-
-    Returns
-    -------
-    bin_edges : ndarray of float
-        Array of length ``nbins + 1`` with bin edges.
-    rbins : ndarray of float
-        Representative radius for each bin (e.g. geometric mean).
-    """
-
-    def equal_bins(r: np.ndarray, N: int) -> np.ndarray:
-        sorted_r = np.sort(r[(r >= rmin) & (r <= rmax)])
-        step = max(len(sorted_r) // N, 1)
-        return np.array([sorted_r[i * step] for i in range(N)] + [sorted_r[-1]], dtype=float)
-
-    if bins == "equal":
-        full = equal_bins(r, nbins * 2)
-        bin_edges = full[0::2]
-        rbins = full[1::2]
-    elif bins == "log":
-        bin_edges = np.geomspace(rmin, rmax, nbins + 1)
-        rbins = np.sqrt(bin_edges[:-1] * bin_edges[1:])
-    elif bins == "lin":
-        bin_edges = np.linspace(rmin, rmax, nbins + 1)
-        rbins = 0.5 * (bin_edges[:-1] + bin_edges[1:])
-    else:
-        raise ValueError(f"Unknown bins scheme: {bins!r}")
-
-    return bin_edges.astype(float), rbins.astype(float)
+def _right_handed(rotation: ArrayF) -> ArrayF:
+    """Turn a reflected principal-axis frame into a proper rotation."""
+    return -rotation if np.linalg.det(rotation) < 0 else rotation
 
 
 class EllipsoidResultBuilder:
     """
-    Mixin that provides :meth:`_build_model_result` for iterative ellipsoid
-    fitting workflows.
+    Shared trial ellipsoid and result conventions for iterative workflows.
 
-    Both :class:`IterateEllipsoidParticles` and
-    :class:`IterateEllipsoidDensity` inherit from this class so that the
-    result-packaging logic is defined in exactly one place.
-
-    The method packs the converged semi-axes, rotation matrix and mean
+    :meth:`_build_model_result` packs the converged semi-axes, rotation matrix and mean
     shell density into a :class:`~gal3d.optimization.result.ModelResult`,
     attaching per-parameter iteration uncertainties (absolute change between
     the last two iterations) to every fitted parameter.
@@ -106,8 +62,25 @@ class EllipsoidResultBuilder:
         :math:`\\bar{\\rho} = M_\\mathrm{shell} / V_\\mathrm{shell}`.
     """
 
-    _default_structure = StructureCore("RotateOnly", "Ellipsoid")
+    # Retain plugin types only. Each result owns its mutable structure.
+    _geometry = Geometry.get_plugin("Ellipsoid")
+    _coordinate = Coordinate.get_plugin("RotateOnly")
     _min_axis_ratio = 0.001  # avoid unphysical axis ratios and numerical instability
+
+    def _init_trial_ellipsoid(
+        self, r: float, init_parameters: dict[str, Any] | None, volume_conserve: bool
+    ) -> tuple[ArrayF, ArrayF]:
+        """Reuse axis ratios and orientation, resetting the size to the requested radius."""
+        axes = np.full(3, r, dtype=float)
+        ratios = np.ones(3, dtype=float)
+        rotation = np.eye(3, dtype=float)
+        if init_parameters:
+            ratios[1] = 1.0 - init_parameters.get("eps_ab", 0.0)
+            ratios[2] = (1.0 - init_parameters.get("eps_bc", 0.0)) * ratios[1]
+            angles = [float(init_parameters.get(key, 0.0)) for key in ("ang1", "ang2", "ang3")]
+            rotation = Rotation.from_euler(self._coordinate.EulerSeq, angles).as_matrix()
+
+        return self._to_new_ellipsoid(axes, ratios, volume_conservation=volume_conserve), rotation
 
     @staticmethod
     def _axis_ratio_error(a: ArrayF, a_prev: ArrayF) -> float:
@@ -176,7 +149,8 @@ class EllipsoidResultBuilder:
         ModelResult
         """
         # ---- axis length ----
-        params = cls._default_structure.parameters.deepcopy()
+        structure = StructureCore(cls._coordinate, cls._geometry)
+        params = structure.parameters.deepcopy()
         params["a"] = abc[0]
         params.get_parameter("a").err = float(np.abs(abc[0] - abc_prev[0]))
 
@@ -188,8 +162,8 @@ class EllipsoidResultBuilder:
         params.get_parameter("eps_bc").err = float(np.abs(abc[2] / abc[1] - abc_prev[2] / abc_prev[1]))
 
         # ---- orientation angles ----
-        ang = cls._default_structure._coordinate.mat_to_angle(rot)  # type: ignore
-        ang_prev = cls._default_structure._coordinate.mat_to_angle(rot_prev)  # type: ignore
+        ang = cls._coordinate.mat_to_angle(rot)
+        ang_prev = cls._coordinate.mat_to_angle(rot_prev)
         params["ang1"], params["ang2"], params["ang3"] = ang
         for k, (aa, bb) in enumerate(zip(ang, ang_prev, strict=False), start=1):
             # for ellipsoid, angles are periodic with period π/2 (not 2π) because of the symmetry
@@ -203,4 +177,4 @@ class EllipsoidResultBuilder:
         opt = OptimizeResult(
             params=params, fun=None, start_fun=None, start_params=None, n_iterations=n_iter_done, cost=err
         )
-        return ModelResult(cls._default_structure, opt, params)
+        return ModelResult(structure, opt, params)

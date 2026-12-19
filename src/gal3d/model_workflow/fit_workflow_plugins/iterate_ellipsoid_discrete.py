@@ -71,14 +71,13 @@ from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import NDArray
-from scipy.spatial.transform import Rotation as _ScipyRotation
 
 from gal3d.model_workflow.fit_workflow import FitInput, FitWorkflowBase
 from gal3d.optimization.result import ModelResult
 from gal3d.point.util import abc_vect
 from gal3d.util.errors import InsufficientPointsError
 
-from .util import EllipsoidResultBuilder
+from .util import EllipsoidResultBuilder, _right_handed
 
 logger = logging.getLogger("gal3d.fit_workflow_plugins")
 
@@ -128,12 +127,6 @@ class IterateEllipsoidParticles(FitWorkflowBase, EllipsoidResultBuilder):
         return mass
 
     @staticmethod
-    def _sanitize_rotation(R: ArrayF) -> ArrayF:
-        if np.linalg.det(R) < 0:
-            R = -R
-        return R
-
-    @staticmethod
     def _compute_shell_density(sel_mass: ArrayF, abc: ArrayF, shell_frac: float, is_enclosed: bool) -> float:
         """Mean volumetric density in the selected region."""
         vol_unit = (4.0 / 3.0) * np.pi * np.prod(abc)
@@ -150,23 +143,6 @@ class IterateEllipsoidParticles(FitWorkflowBase, EllipsoidResultBuilder):
             return (particles.pos, particles.mass, particles.r)  # type: ignore
         except AttributeError as e:
             raise TypeError("Expected a Particles input with pos, mass, r attributes") from e
-
-    def _init_trial_ellipsoid(
-        self, r: float, init_parameters: dict | None, volume_conserve: bool
-    ) -> tuple[ArrayF, ArrayF]:
-        """Build initial axes ``a`` and rotation matrix ``R`` from warm-start params."""
-        abc = np.ones(3, dtype=float) * r
-        abc_init = np.ones(3, dtype=float)
-        R: ArrayF = np.eye(3, dtype=float)
-        if init_parameters:
-            abc_init[1] = (1.0 - init_parameters.get("eps_ab", 0.0)) * abc_init[0]
-            abc_init[2] = (1.0 - init_parameters.get("eps_bc", 0.0)) * abc_init[1]
-            ang1 = float(init_parameters.get("ang1", 0.0))
-            ang2 = float(init_parameters.get("ang2", 0.0))
-            ang3 = float(init_parameters.get("ang3", 0.0))
-            R = np.array(_ScipyRotation.from_euler("zyx", [ang1, ang2, ang3]).as_matrix(), dtype=float)
-        a: ArrayF = self._to_new_ellipsoid(abc, abc_init, volume_conservation=volume_conserve)
-        return a, R
 
     def _prefilter_spherical(
         self, pos: ArrayF, mass: ArrayF, r_p: ArrayF, a: ArrayF, shell_frac: float, is_enclosed: bool
@@ -232,10 +208,11 @@ class IterateEllipsoidParticles(FitWorkflowBase, EllipsoidResultBuilder):
             raise InsufficientPointsError(f"No particles survived spherical pre-filter at r={r:.4g}.")
 
         # --- ellipsoid function: f = x²/a² + y²/b² + z²/c² ---
-        ang = self._default_structure._coordinate.mat_to_angle(R)  # type: ignore[attr-defined]
+        ang1, ang2, ang3 = self._coordinate.mat_to_angle(R)
+        local_pos = self._coordinate.quick_call(ang1=ang1, ang2=ang2, ang3=ang3, pos=pre_pos)
         eps_ab = 1.0 - a[1] / a[0]
         eps_bc = 1.0 - a[2] / a[1]
-        f, _ = self._default_structure.quick_call(*ang, a[0], eps_ab, eps_bc, pos=pre_pos)
+        f, _ = self._geometry.quick_call(a=a[0], eps_ab=eps_ab, eps_bc=eps_bc, pos=local_pos)
 
         # r_ell = a * sqrt(f)  <==>  sqrt(x² + y²/(b/a)² + z²/(c/a)²)
         r_ell = a[0] * np.sqrt(np.clip(f, 0.0, None))
@@ -250,7 +227,7 @@ class IterateEllipsoidParticles(FitWorkflowBase, EllipsoidResultBuilder):
         # --- weighted inertia tensor → new axes ---
         eff_mass = self._apply_weight(weight_method, sel_mass, sel_r_p, sel_r_ell)
         abc_new, axes = abc_vect(sel_pos, eff_mass)
-        R_new = self._sanitize_rotation(np.array(axes, dtype=float))
+        R_new = _right_handed(np.asarray(axes, dtype=float))
         a_new_raw = np.sqrt(np.abs(abc_new) * 3.0)
         a_new = self._to_new_ellipsoid(a, a_new_raw, volume_conservation=volume_conserve)
 

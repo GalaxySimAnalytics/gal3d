@@ -21,3 +21,33 @@ Dataclass fields define the configuration schema. Keep the v1 enum numbers and f
 ## 4. Separate numerical images from presentation
 
 ImageData owns grid labels in (y, x) array order. The old show.ImageData import remains a re-export. Loading a numerical renderer should not initialize pyplot. The package loads the high-level plot function on demand. Console and HTML result tables share a bounded row selection before formatting, while retaining their own escaping and markup.
+
+## 5. Make each selected model safe to fit again
+
+`Structure3D.prepare_fit` returns a bound objective with a fresh working parameter set. A preliminary geometry inherits rules and bounds for common names. Copying the full target would also transfer shape-specific settings and starting values. Shell-specific seeds and radial limits still belong to the fitting workflow.
+
+Equality rules own constrained values. Selecting a result row preserves the rules and excludes their evaluated values from the free parameter vector. A constraint counts as an input when deriving other axes. A derived callback does not count, since choosing a formula via another derived value can introduce recursion. Error callbacks bound to the source are rebound to its copy using the same function. User callbacks bound to another receiver keep that receiver.
+
+Shallow parameter copies duplicate bounds, keys, order and rule mappings. Existing payloads and callbacks remain shared. Deep copying every particle array while formatting or evaluating a model is unnecessary. `Parameters.new()` continues to create independent solver state.
+
+## 6. Guard imports and the release surface
+
+The import graph permits eight local calls that would otherwise close a cycle. Its test rejects both an eager replacement and a stale exemption.
+
+| Caller | Deferred target | Reason |
+| --- | --- | --- |
+| configuration | log and util.thread_optimizer | Explicit logger reset and thread benchmark depend on the configured library. |
+| optimization | optimization.model_io and optimization.result | Notebook exports resolve on first access. |
+| visualization | visualization.data_model_residual | Plotting remains optional at import time. |
+| shape | optimization.result | Direct structure fitting returns a model whose runtime behavior depends on the shape types. |
+| optimization.result | optimization.model_io and model_workflow.error_workflow | Explicit save, load and error estimation operations select adapters. |
+
+Inside the library, import named objects from their defining modules when the facade uses lazy attribute resolution. A broad package exemption would conceal unrelated cycles. Keep external package imports available. Static checks also protect registry and solver state, storage, plotting, optional optimizer adapters and the analyzer entry point.
+
+Mypy gives a sibling stub precedence over a Python implementation. Run the implementation files separately and verify all generated lookups against the registry with the complete solver set installed. The package ships the PEP 561 marker. Pull requests run on one locked environment. Maintainers can dispatch the wider compatibility matrix.
+
+## 7. Validate at the numerical boundary
+
+Keep the different SPH, histogram and line-integration algorithms. The shared image contract fixes the relationship between array axes, grid edges and normalization. Cache entries can be reused only for standard calls with identical complete ranges, binning and rotation layout. Plugin-specific options can contain mutable objects, so bypass the cache for those calls.
+
+Reject missing KDTree neighbors and malformed particle layouts before passing indices to native kernels. A smoothing-length lookup retains SciPy's infinity for absent neighbors. Treating those neighbors as zero mass would impose a new scientific convention. Share the thread-count reader in Cython and leave platform flags and native precision choices intact.

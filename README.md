@@ -139,6 +139,8 @@ Compared to the ellipsoid model:
 
 ## Development Setup
 
+See the [architecture map](docs/architecture.md) for module ownership, dependency checks and focused tests.
+
 Prerequisites: [uv](https://docs.astral.sh/uv/) (`curl -LsSf https://astral.sh/uv/install.sh | sh`)
 
 then run the following commands to set up the development environment:
@@ -153,8 +155,8 @@ make setup
 ```powershell
 git clone https://github.com/GalaxySimAnalytics/gal3d.git
 cd gal3d
-uv sync --extra dev --extra tests --extra optimizer
-uv run pre-commit install
+uv sync --locked --extra dev --extra tests --extra optimizer
+uv run --no-sync pre-commit install
 ```
 
 ## License

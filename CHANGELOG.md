@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Coordinate and derivative corrections
+
+- `ShiftEuler` now subtracts the world center before rotation in every path, including fitting and projection. Old fits can use a different center frame. Follow the [explicit migration guide](docs/shift-euler.md) before comparing or exporting historical results. Loading never rewrites them.
+- Euler Jacobians now use the original angles and respect the sequence and translation frame. `EulerShift` keeps its local translation and rotates its initial median estimate into that frame.
+- Shaped ellipsoid derivatives at coordinate planes now use the analytic limits where they exist.
+
 ## v1.0.0 (2026-07-21)
 
 ### Initial Release

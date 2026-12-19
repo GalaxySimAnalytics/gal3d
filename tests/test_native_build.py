@@ -67,4 +67,6 @@ def test_fibonacci_sampler_legacy_imports_and_unit_vectors():
     pos, sph = fibonacci_sampling(Num_sampling=67)
     assert pos.shape == sph.shape == (67, 3)
     np.testing.assert_allclose(np.linalg.norm(pos, axis=1), 1.0)
-    np.testing.assert_allclose(pos[:, 2], (2.0 * np.arange(1, 68) - 1.0) / 67 - 1.0)
+    # Fused operations can leave a small absolute residual at the equator.
+    expected_z = (2.0 * np.arange(1, 68) - 1.0) / 67 - 1.0
+    np.testing.assert_allclose(pos[:, 2], expected_z, rtol=0, atol=2 * np.finfo(float).eps)

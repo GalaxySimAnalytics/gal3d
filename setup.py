@@ -59,22 +59,31 @@ if xcode_fix_needed():
     extra_link_args += ["-Wl,-ld_classic"]
 
 
-def native(module, *sources, language=None, local_headers=False):
+def native(module, *sources, language=None, local_headers=False, precise=False):
     """Build one Cython module and any neighboring handwritten sources."""
     path = "src/" + module.replace(".", "/")
     directory = path.rsplit("/", 1)[0]
+    compile_args = extra_compile_args
+    link_args = extra_link_args
+    if precise:
+        # The interval bounds and safeguarded root solver rely on IEEE arithmetic.
+        compile_args = ["/std:c++14", "/O2", "/fp:precise"] if is_windows() else ["-std=c++14", "-O3", "-fno-fast-math"]
+        link_args = []
     return Extension(
         module,
         sources=[path + ".pyx", *(f"{directory}/{name}" for name in sources)],
         include_dirs=[numpy.get_include(), directory] if local_headers else [numpy.get_include()],
-        extra_compile_args=extra_compile_args,
-        extra_link_args=extra_link_args,
+        extra_compile_args=compile_args,
+        extra_link_args=link_args,
         language=language,
     )
 
 
 setup(
     ext_modules=[
+        native(
+            "gal3d.decomposition._kernels_cy", "density_kernels.cpp", language="c++", local_headers=True, precise=True
+        ),
         native("gal3d.shape.geometry_plugins.ellipsoid_s_cy", "ellipsoid_s.c"),
         native("gal3d.shape.geometry_plugins.ellipsoid_cy"),
         native("gal3d.shape.fns_cy"),

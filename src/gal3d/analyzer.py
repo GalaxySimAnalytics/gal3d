@@ -88,6 +88,7 @@ from .shape import Structure3D
 if TYPE_CHECKING:
     from collections.abc import Iterable
 
+    from .decomposition import DecompositionResult
     from .density import DensitySource
     from .optimization.result import ModelResult
     from .theoretical import TheoreticalDensityDistribution
@@ -798,6 +799,20 @@ class Gal3DAnalyzer:
             )
             plugin, method = cfg.default_plugin, cfg.default_method
         return Optimizer.get_plugin(plugin)(method, **cfg.algo_options)
+
+    def fit_components(self, n_components: int = 2, **kwargs: Any) -> DecompositionResult:
+        """Fit overlapping density families to the analyzer's current particles.
+
+        This uses the retained positions and masses in their current frame.
+        Extra arguments are passed to :func:`gal3d.decomposition.fit_components`.
+        Any velocities must match those particles in order and orientation.
+        The existing spherical field, optimizer and structure are left intact.
+        """
+        from .decomposition import fit_components
+
+        if not isinstance(self.density_source, Particles):
+            raise TypeError("fit_components requires a particle density source")
+        return fit_components(self.density_source.pos, self.density_source.mass, n_components, **kwargs)
 
     def fit(
         self, num_step: int = 200, step_mode: str = "log", radius: float | Iterable[float] | None = None, **kwargs: Any
